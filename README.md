@@ -1,18 +1,45 @@
 # sui-multi-client
 
-A multi-transport Sui blockchain client supporting both **GraphQL** and **gRPC** protocols with intelligent routing and automatic fallback.
+> A TypeScript client for the Sui blockchain with support for both GraphQL and gRPC protocols, featuring intelligent routing and automatic fallback mechanisms.
 
 [![npm version](https://img.shields.io/npm/v/sui-multi-client.svg)](https://www.npmjs.com/package/sui-multi-client)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen)](https://nodejs.org/)
 
-## Why This Library?
+## Overview
 
-Sui is **deprecating JSON-RPC** (April 2026) in favor of GraphQL and gRPC. This library:
+`sui-multi-client` extends the official [`@mysten/sui`](https://github.com/MystenLabs/sui/tree/main/sdk/typescript) client to provide dual-protocol support. It intelligently routes requests between GraphQL and gRPC transports based on your configuration and automatically falls back when one transport fails.
 
-- ✅ Future-proofs your application
-- ✅ Optimizes performance (gRPC for speed, GraphQL for flexibility)
-- ✅ Provides automatic fallback between transports
-- ✅ Maintains backward compatibility with `SuiClient`
+### Key Features
+
+- 🔄 **Dual Protocol Support**: Use both GraphQL and gRPC in a single client
+- 🎯 **Intelligent Routing**: Configure transport preferences per method
+- 🔁 **Automatic Fallback**: Seamless failover between transports
+- ✅ **Full Compatibility**: Extends `SuiClient` - all existing methods work
+- 🛡️ **Type Safe**: Full TypeScript support with exported types
+- ⚡ **Performance Optimized**: Choose the best transport for each use case
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────┐
+│                   SuiMultiClient                        │
+│              (extends SuiClient)                        │
+└───────────────┬─────────────────────────────────────────┘
+                │
+        ┌───────┴───────┐
+        │               │
+   ┌────▼────┐    ┌────▼────┐
+   │ GraphQL │    │  gRPC   │
+   │Transport│    │Transport│
+   └────┬────┘    └────┬────┘
+        │              │
+        └──────┬───────┘
+               │
+      ┌────────▼────────┐
+      │  Sui Network    │
+      └─────────────────┘
+```
 
 ## Installation
 
@@ -20,118 +47,192 @@ Sui is **deprecating JSON-RPC** (April 2026) in favor of GraphQL and gRPC. This 
 npm install sui-multi-client
 # or
 yarn add sui-multi-client
+# or
+pnpm add sui-multi-client
 ```
+
+### Requirements
+
+- **Node.js**: >= 18.0.0
+- **TypeScript**: >= 5.0 (recommended for TypeScript projects)
 
 ## Quick Start
 
 ```typescript
 import { SuiMultiClient } from "sui-multi-client";
 
+// Create a client with default settings (mainnet, gRPC-first for most methods)
 const client = new SuiMultiClient({ network: "mainnet" });
 
 // Get balance
-const balance = await client.getBalance({ owner: "0x123..." });
+const balance = await client.getBalance({
+  owner: "0x123...",
+});
+
 console.log(`Balance: ${Number(balance.totalBalance) / 1e9} SUI`);
 
 // Fetch object
-const obj = await client.getObject({ id: "0x6" });
-console.log(`Type: ${obj?.data?.type}`);
+const object = await client.getObject({
+  id: "0x6",
+});
+
+if (object.data) {
+  console.log(`Type: ${object.data.type}`);
+}
 ```
 
-## API Examples
+## Configuration
 
-### Get Balance
+### Basic Configuration
 
 ```typescript
 import { SuiMultiClient } from "sui-multi-client";
 
-const client = new SuiMultiClient({ network: "testnet" });
-
-// SUI balance
-const suiBalance = await client.getBalance({
-  owner: "0x123...",
+const client = new SuiMultiClient({
+  network: "testnet", // "mainnet" | "testnet" | "devnet" | "localnet"
 });
-
-// Custom token balance
-const usdcBalance = await client.getBalance({
-  owner: "0x123...",
-  coinType: "0x5d4b302506645c37ff133b98c4b50a5ae14841659738d6d733d59d0d217a93bf::coin::COIN",
-});
-
-console.log(`SUI: ${Number(suiBalance.totalBalance) / 1e9}`);
-console.log(`USDC: ${usdcBalance.totalBalance}`);
 ```
 
-### Get Object
+### Custom Endpoints
 
 ```typescript
-// Basic fetch
-const response = await client.getObject({
-  id: "0x06df0456803f36bb0e6b94e30bba06fe8c45cdf7a410889612df7ec6f8ed9b71",
+const client = new SuiMultiClient({
+  network: "mainnet",
+  graphqlEndpoint: "https://custom-graphql.example.com/graphql",
+  grpcEndpoint: "https://custom-grpc.example.com:443",
+});
+```
+
+> **Note**: If you provide only one custom endpoint, the client will disable fallback to prevent cross-network issues.
+
+### Transport Preferences
+
+Configure which transport to use for specific methods:
+
+```typescript
+import { SuiMultiClient, TransportPriority } from "sui-multi-client";
+
+const client = new SuiMultiClient({
+  network: "mainnet",
+  methodPreferences: {
+    getBalance: TransportPriority.GRPC_FIRST, // Simple reads → gRPC
+    getObject: TransportPriority.GRAPHQL_FIRST, // Complex queries → GraphQL
+    queryTransactionBlocks: TransportPriority.GRAPHQL_FIRST,
+  },
+});
+```
+
+#### Transport Priority Options
+
+| Priority        | Behavior                                       |
+| --------------- | ---------------------------------------------- |
+| `GRPC_FIRST`    | Try gRPC first, fallback to GraphQL on failure |
+| `GRAPHQL_FIRST` | Try GraphQL first, fallback to gRPC on failure |
+| `GRPC_ONLY`     | Use only gRPC, throw error if unavailable      |
+| `GRAPHQL_ONLY`  | Use only GraphQL, throw error if unavailable   |
+
+#### Default Method Preferences
+
+The following table shows the default transport preferences for each method:
+
+| Method                      | Default Priority | Reasoning                                     |
+| --------------------------- | ---------------- | --------------------------------------------- |
+| `getBalance`                | `GRPC_FIRST`     | Simple read operation, gRPC is faster         |
+| `getObject`                 | `GRPC_FIRST`     | Fast object retrieval, supports `showContent` |
+| `multiGetObjects`           | `GRPC_FIRST`     | Batch operation optimized for gRPC            |
+| `getOwnedObjects`           | `GRAPHQL_FIRST`  | Better pagination support in GraphQL          |
+| `getDynamicFields`          | `GRAPHQL_FIRST`  | Pagination and complex queries                |
+| `getDynamicFieldObject`     | `GRPC_FIRST`     | Simple lookup operation                       |
+| `getTransactionBlock`       | `GRAPHQL_FIRST`  | Rich data retrieval (effects, events, etc.)   |
+| `multiGetTransactionBlocks` | `GRAPHQL_FIRST`  | Complex batch queries                         |
+| `queryTransactionBlocks`    | `GRAPHQL_FIRST`  | Complex filtering and querying                |
+| `executeTransactionBlock`   | `GRPC_ONLY`      | Write operations prefer gRPC                  |
+
+## API Reference
+
+### Core Methods
+
+All methods from `SuiClient` are available. The following methods are overridden to support dual-transport:
+
+#### `getBalance(input: GetBalanceParams): Promise<CoinBalance>`
+
+Get the balance for a specific coin type owned by an address.
+
+```typescript
+const balance = await client.getBalance({
+  owner: "0x123...",
+  coinType: "0x2::sui::SUI", // Optional, defaults to SUI
+  signal: abortSignal, // Optional AbortSignal
 });
 
-if (response?.data) {
-  console.log(`Object ID: ${response.data.objectId}`);
-  console.log(`Type: ${response.data.type}`);
-  console.log(`Owner: ${JSON.stringify(response.data.owner)}`);
+console.log(balance.totalBalance); // "74035400000" (in MIST)
+console.log(balance.coinObjectCount); // 3
+console.log(balance.coinType); // "0x2::sui::SUI"
+```
+
+#### `getObject(input: GetObjectParams): Promise<SuiObjectResponse>`
+
+Fetch an object by its ID.
+
+```typescript
+const response = await client.getObject({
+  id: "0x6",
+  options: {
+    showType: true,
+    showContent: true,
+    showOwner: true,
+    showPreviousTransaction: true,
+    showDisplay: true,
+    showBcs: true,
+    showStorageRebate: true,
+  },
+});
+
+if (response.data) {
+  console.log(response.data.objectId);
+  console.log(response.data.type);
+
+  if (response.data.content && "fields" in response.data.content) {
+    console.log(response.data.content.fields);
+  }
 }
 ```
 
-### Get Object Fields (Content)
+#### `multiGetObjects(input: MultiGetObjectsParams): Promise<SuiObjectResponse[]>`
 
-To get an object's Move fields, use `showContent: true`:
-
-```typescript
-const response = await client.getObject({
-  id: "0x06df...",
-  options: { showContent: true },
-});
-
-if (response?.data?.content?.dataType === "moveObject") {
-  const fields = response.data.content.fields as Record<string, unknown>;
-  console.log(fields.amount); // "50000000000"
-  console.log(fields.apy); // 2
-  console.log(fields.pool_id); // "0x58d4..."
-}
-```
-
-> **Note:** Both gRPC and GraphQL support `showContent`. gRPC uses `ledgerService.getObject` internally.
-
-### Get Multiple Objects
+Batch fetch multiple objects by their IDs.
 
 ```typescript
 const responses = await client.multiGetObjects({
-  ids: ["0x5", "0x6"],
+  ids: ["0x5", "0x6", "0x7"],
   options: { showType: true },
 });
 
-responses.forEach((r, i) => {
-  if (r?.data) {
-    console.log(`[${i}] ${r.data.type}`);
+responses.forEach((response, index) => {
+  if (response.data) {
+    console.log(`[${index}] ${response.data.type}`);
   }
 });
 ```
 
-### Get Owned Objects
+#### `getOwnedObjects(input: GetOwnedObjectsParams): Promise<PaginatedObjectsResponse>`
+
+Get all objects owned by an address with pagination.
 
 ```typescript
-// Fetch objects owned by an address with pagination
+// Basic usage
 const result = await client.getOwnedObjects({
   owner: "0x123...",
-  options: { showType: true, showContent: true },
+  options: { showType: true },
   limit: 10,
 });
 
 console.log(`Found ${result.data.length} objects`);
-result.data.forEach((r) => {
-  if (r.data) {
-    console.log(`- ${r.data.objectId}: ${r.data.type}`);
-  }
-});
+console.log(`Has more: ${result.hasNextPage}`);
 
 // Pagination
 if (result.hasNextPage && result.nextCursor) {
-  const page2 = await client.getOwnedObjects({
+  const nextPage = await client.getOwnedObjects({
     owner: "0x123...",
     cursor: result.nextCursor,
     limit: 10,
@@ -141,69 +242,74 @@ if (result.hasNextPage && result.nextCursor) {
 // Filter by type
 const coins = await client.getOwnedObjects({
   owner: "0x123...",
-  filter: { StructType: "0x2::coin::Coin" },
+  filter: { StructType: "0x2::coin::Coin<0x2::sui::SUI>" },
   options: { showContent: true },
 });
 ```
 
-### Get Dynamic Fields
+#### `getDynamicFields(input: GetDynamicFieldsParams): Promise<DynamicFieldPage>`
+
+List dynamic fields of an object.
 
 ```typescript
-// List dynamic fields of an object
 const fields = await client.getDynamicFields({
   parentId: "0x5...",
-  limit: 10,
+  cursor: undefined, // Optional pagination cursor
+  limit: 10, // Optional limit
 });
 
-console.log(`Found ${fields.data.length} fields`);
-fields.data.forEach((f) => {
-  console.log(`- ${f.name.type}: ${f.name.value} -> ${f.objectType}`);
+fields.data.forEach((field) => {
+  console.log(`${field.name.type}: ${field.name.value}`);
+  console.log(`Object type: ${field.objectType}`);
 });
-
-// Pagination
-if (fields.hasNextPage && fields.nextCursor) {
-  const page2 = await client.getDynamicFields({
-    parentId: "0x5...",
-    cursor: fields.nextCursor,
-  });
-}
 ```
 
-### Get Dynamic Field Object
+#### `getDynamicFieldObject(input: GetDynamicFieldObjectParams): Promise<SuiObjectResponse>`
+
+Get a specific dynamic field object by parent ID and field name.
 
 ```typescript
-// Fetch a specific dynamic field by name
 const field = await client.getDynamicFieldObject({
   parentId: "0x5...",
-  name: { type: "u64", value: "2" },
+  name: {
+    type: "u64",
+    value: "2",
+  },
 });
 
 if (field.data) {
-  console.log(`Field object: ${field.data.objectId}`);
-  console.log(`Type: ${field.data.type}`);
+  console.log(field.data.objectId);
 }
 ```
 
-### Get Transaction Block
+#### `getTransactionBlock(input: GetTransactionBlockParams): Promise<SuiTransactionBlockResponse>`
+
+Fetch a transaction block by digest.
 
 ```typescript
-// Fetch a single transaction by digest
 const tx = await client.getTransactionBlock({
   digest: "2nxAqGx...",
-  options: { showEffects: true },
+  options: {
+    showEffects: true,
+    showEvents: true,
+    showInput: true,
+    showBalanceChanges: true,
+    showObjectChanges: true,
+  },
 });
 
 if (tx) {
   console.log(`Digest: ${tx.digest}`);
   console.log(`Status: ${tx.effects?.status?.status}`);
-  console.log(`Checkpoint: ${tx.checkpoint}`);
+  console.log(`Gas used: ${tx.effects?.gasUsed.total}`);
 }
 ```
 
-### Get Multiple Transaction Blocks
+#### `multiGetTransactionBlocks(input: MultiGetTransactionBlocksParams): Promise<SuiTransactionBlockResponse[]>`
+
+Batch fetch multiple transaction blocks.
 
 ```typescript
-// Batch fetch transactions
 const txs = await client.multiGetTransactionBlocks({
   digests: ["2nxAqGx...", "3mBzRy..."],
   options: { showEffects: true },
@@ -214,17 +320,22 @@ txs.forEach((tx) => {
 });
 ```
 
-### Query Transaction Blocks
+#### `queryTransactionBlocks(input: QueryTransactionBlocksParams): Promise<PaginatedTransactionResponse>`
+
+Query transaction blocks with filters.
 
 ```typescript
-// Query transactions with filters and pagination
 const result = await client.queryTransactionBlocks({
-  filter: { FromAddress: "0x123..." },
+  filter: {
+    FromAddress: "0x123...",
+    // Or: ToAddress, InputObject, ChangedObject, TransactionKind, etc.
+  },
   options: { showEffects: true },
+  cursor: undefined,
   limit: 10,
+  order: "ascending", // or "descending"
 });
 
-console.log(`Found ${result.data.length} transactions`);
 result.data.forEach((tx) => {
   console.log(`- ${tx.digest}`);
 });
@@ -238,132 +349,93 @@ if (result.hasNextPage && result.nextCursor) {
 }
 ```
 
-### Execute Transaction Block
+#### `executeTransactionBlock(input: ExecuteTransactionBlockParams): Promise<SuiTransactionBlockResponse>`
+
+Execute a signed transaction block.
 
 ```typescript
-// Execute a signed transaction
 const response = await client.executeTransactionBlock({
-  transactionBlock: serializedTxBytes,
-  signature: signature,
-  options: { showEffects: true },
+  transactionBlock: serializedTxBytes, // Uint8Array or base64 string
+  signature: signature, // string or string[]
+  options: {
+    showEffects: true,
+    showEvents: true,
+  },
+  requestType: "WaitForEffectsCert", // Optional
 });
 
 console.log(`Executed: ${response.digest}`);
+console.log(`Status: ${response.effects?.status?.status}`);
 ```
 
-### Get All Balances
+### Utility Methods
 
-```typescript
-// Get all coin balances for an address
-const balances = await client.getAllBalances({ owner: "0x123..." });
+#### `checkTransports(): Promise<{ graphql: boolean; grpc: boolean }>`
 
-balances.forEach((balance) => {
-  console.log(`${balance.coinType}: ${balance.totalBalance}`);
-});
-```
-
-> **Note:** This method is inherited from `SuiClient` and uses the GraphQL transport.
-
-### Check Transport Status
+Check the availability of both transports.
 
 ```typescript
 const status = await client.checkTransports();
-console.log(`GraphQL: ${status.graphql ? "✓" : "✗"}`);
-console.log(`gRPC: ${status.grpc ? "✓" : "✗"}`);
 
+if (status.graphql && status.grpc) {
+  console.log("Both transports available");
+} else if (status.graphql) {
+  console.log("Only GraphQL available");
+} else if (status.grpc) {
+  console.log("Only gRPC available");
+} else {
+  console.log("No transports available");
+}
+```
+
+#### `getEndpoints(): { graphql: string | null; grpc: string | null }`
+
+Get the configured endpoint URLs.
+
+```typescript
 const endpoints = client.getEndpoints();
-console.log(`GraphQL URL: ${endpoints.graphql}`);
-console.log(`gRPC URL: ${endpoints.grpc}`);
+
+console.log(`GraphQL: ${endpoints.graphql}`);
+console.log(`gRPC: ${endpoints.grpc}`);
 ```
 
-## Configuration
+### Inherited Methods
 
-### Network Selection
+Since `SuiMultiClient` extends `SuiClient`, all methods from the base class are available:
 
-```typescript
-const mainnet = new SuiMultiClient({ network: "mainnet" }); // default
-const testnet = new SuiMultiClient({ network: "testnet" });
-const devnet = new SuiMultiClient({ network: "devnet" });
-```
+- `getCoins(params)` - Get coins owned by an address
+- `getAllCoins(params)` - Get all coins owned by an address
+- `getAllBalances(params)` - Get all coin balances for an address
+- `getCoinMetadata(params)` - Get coin metadata
+- `getTotalSupply(params)` - Get total supply of a coin
+- `getCheckpoint(params)` - Get checkpoint information
+- `getCheckpoints(params)` - List checkpoints
+- `queryEvents(params)` - Query events
+- `getCurrentEpoch()` - Get current epoch info
+- `getEpochs(params)` - List epochs
+- `getProtocolConfig(params)` - Get protocol configuration
+- `resolveNameServiceAddress(params)` - Resolve Sui Name Service
+- `signAndExecuteTransaction(params)` - Sign and execute transaction
+- And many more...
 
-### Custom Endpoints
-
-```typescript
-const client = new SuiMultiClient({
-  network: "mainnet",
-  graphqlEndpoint: "https://custom-graphql.example.com/graphql",
-  grpcEndpoint: "https://custom-grpc.example.com:443",
-});
-```
-
-### Transport Preferences
-
-```typescript
-import { SuiMultiClient, TransportPriority } from "sui-multi-client";
-
-const client = new SuiMultiClient({
-  network: "mainnet",
-  methodPreferences: {
-    getBalance: TransportPriority.GRPC_FIRST, // Simple reads
-    getObject: TransportPriority.GRAPHQL_FIRST, // Needs showContent
-    queryEvents: TransportPriority.GRAPHQL_FIRST, // Complex queries
-  },
-});
-```
-
-| Priority        | Behavior                                       |
-| --------------- | ---------------------------------------------- |
-| `GRPC_FIRST`    | Try gRPC first, fallback to GraphQL on failure |
-| `GRAPHQL_FIRST` | Try GraphQL first, fallback to gRPC on failure |
-| `GRPC_ONLY`     | Use only gRPC, throw error if unavailable      |
-| `GRAPHQL_ONLY`  | Use only GraphQL, throw error if unavailable   |
-
-## Default Preferences
-
-| Method                      | Default       | Reason                                              |
-| --------------------------- | ------------- | --------------------------------------------------- |
-| `getObject`                 | gRPC First    | Fast, supports showContent                          |
-| `multiGetObjects`           | gRPC First    | Fast, supports showContent                          |
-| `getBalance`                | gRPC First    | Simple read, fast                                   |
-| `getTransactionBlock`       | GraphQL First | Rich data (gasPrice, balanceChanges, objectChanges) |
-| `multiGetTransactionBlocks` | GraphQL First | Rich data, batch support                            |
-| `getDynamicFieldObject`     | gRPC First    | Simple lookup                                       |
-| `getOwnedObjects`           | GraphQL First | Pagination support                                  |
-| `getDynamicFields`          | GraphQL First | Pagination support                                  |
-| `queryTransactionBlocks`    | GraphQL First | Complex filtering                                   |
-| `queryEvents`               | GraphQL First | Complex filtering                                   |
-| `executeTransactionBlock`   | gRPC Only     | Write operation                                     |
-
-## Using Transports Directly
-
-For advanced use cases:
-
-```typescript
-import { GraphQLTransport, GrpcTransport } from "sui-multi-client";
-
-// GraphQL only
-const graphql = new GraphQLTransport("https://graphql.mainnet.sui.io/graphql");
-const balance = await graphql.getBalance("0x123...");
-
-// gRPC only
-const grpc = new GrpcTransport("https://fullnode.mainnet.sui.io:443", "mainnet");
-const balance2 = await grpc.getBalance("0x123...");
-```
+> **Note**: Inherited methods use the parent `SuiClient`'s GraphQL transport by default.
 
 ## Type Exports
 
+The library exports all types you need:
+
 ```typescript
 import type {
-  // Our types
+  // Client configuration
   ClientConfig,
   Network,
   TransportPriority,
   MethodPreferences,
 
-  // Re-exported from SDK
+  // SDK types (re-exported)
+  CoinBalance,
   SuiObjectResponse,
   SuiObjectDataOptions,
-  CoinBalance,
   GetBalanceParams,
   GetObjectParams,
   MultiGetObjectsParams,
@@ -371,42 +443,124 @@ import type {
   PaginatedObjectsResponse,
   GetDynamicFieldsParams,
   DynamicFieldPage,
+  GetDynamicFieldObjectParams,
   GetTransactionBlockParams,
   MultiGetTransactionBlocksParams,
   QueryTransactionBlocksParams,
   SuiTransactionBlockResponse,
   PaginatedTransactionResponse,
   ExecuteTransactionBlockParams,
+  // ... and all other SuiClient types
 } from "sui-multi-client";
 ```
 
-## SuiClient Compatibility
+## Examples
 
-`SuiMultiClient` extends `SuiClient`, so all inherited methods work:
+### Example 1: Basic Usage
 
 ```typescript
-const client = new SuiMultiClient({ network: "testnet" });
+import { SuiMultiClient } from "sui-multi-client";
 
-// Inherited from SuiClient (uses parent's GraphQL transport)
-const coins = await client.getCoins({ owner: "0x..." });
-const chainId = await client.getChainIdentifier();
-const epoch = await client.getLatestSuiSystemState();
-const response = await client.signAndExecuteTransaction({
-  transaction: tx,
-  signer: keypair,
-});
+async function main() {
+  const client = new SuiMultiClient({ network: "testnet" });
 
-// Our multi-transport overrides (support both gRPC and GraphQL)
-const balance = await client.getBalance({ owner: "0x..." }); // gRPC/GraphQL
-const object = await client.getObject({ id: "0x..." }); // gRPC/GraphQL
-const allBalances = await client.getAllBalances({ owner: "0x..." }); // GraphQL
+  const balance = await client.getBalance({
+    owner: "0x0000000000000000000000000000000000000000000000000000000000000002",
+  });
+
+  console.log(`Balance: ${Number(balance.totalBalance) / 1e9} SUI`);
+}
+
+main().catch(console.error);
 ```
 
-## Requirements
+### Example 2: Custom Transport Preferences
 
-- Node.js >= 18.0.0
-- TypeScript >= 5.0 (recommended)
+```typescript
+import { SuiMultiClient, TransportPriority } from "sui-multi-client";
+
+const client = new SuiMultiClient({
+  network: "mainnet",
+  methodPreferences: {
+    getBalance: TransportPriority.GRPC_FIRST, // Fast reads
+    getObject: TransportPriority.GRAPHQL_FIRST, // Rich data
+    queryTransactionBlocks: TransportPriority.GRAPHQL_FIRST, // Complex queries
+  },
+});
+
+// These calls will use the preferred transports
+const balance = await client.getBalance({ owner: "0x..." });
+const object = await client.getObject({ id: "0x6" });
+```
+
+### Example 3: Transport Health Check
+
+```typescript
+import { SuiMultiClient } from "sui-multi-client";
+
+async function checkHealth() {
+  const client = new SuiMultiClient({ network: "mainnet" });
+
+  const status = await client.checkTransports();
+  const endpoints = client.getEndpoints();
+
+  console.log("Transport Status:");
+  console.log(`  GraphQL: ${status.graphql ? "✓" : "✗"} (${endpoints.graphql})`);
+  console.log(`  gRPC: ${status.grpc ? "✓" : "✗"} (${endpoints.grpc})`);
+}
+
+checkHealth();
+```
+
+### Example 4: Error Handling with Fallback
+
+```typescript
+import { SuiMultiClient } from "sui-multi-client";
+
+const client = new SuiMultiClient({
+  network: "mainnet",
+  methodPreferences: {
+    getBalance: TransportPriority.GRPC_FIRST, // Will fallback to GraphQL if gRPC fails
+  },
+});
+
+try {
+  const balance = await client.getBalance({ owner: "0x..." });
+  console.log(`Balance: ${balance.totalBalance}`);
+} catch (error) {
+  // This error occurs only if BOTH transports fail
+  console.error("Failed to get balance:", error);
+}
+```
+
+See the [`examples/`](./examples/) directory for more complete examples:
+
+- [`get-balance.ts`](./examples/get-balance.ts) - Balance fetching examples
+- [`get-object.ts`](./examples/get-object.ts) - Object retrieval examples
+- [`get-transactions.ts`](./examples/get-transactions.ts) - Transaction querying
+- [`get-dynamic-fields.ts`](./examples/get-dynamic-fields.ts) - Dynamic fields
+- [`execute-transaction.ts`](./examples/execute-transaction.ts) - Transaction execution
+
+## How It Works
+
+1. **Request Routing**: When you call a method, the client checks your `methodPreferences` configuration.
+2. **Transport Selection**: Based on the preference (e.g., `GRPC_FIRST`), it attempts to use the preferred transport.
+3. **Automatic Fallback**: If the preferred transport fails, it automatically falls back to the alternative (unless `ONLY` mode is set).
+4. **Result Normalization**: Results from both transports are normalized to match `SuiClient`'s return types.
+5. **Inheritance**: Methods not overridden pass through to the parent `SuiClient` implementation.
+
+## Contributing
+
+Contributions are welcome! Here's how you can help:
+
+1. **Report Issues**: Found a bug or have a feature request? Open an issue.
+2. **Submit PRs**: Improvements and bug fixes are always appreciated.
+3. **Improve Documentation**: Help make the docs better for everyone.
 
 ## License
 
-MIT
+MIT License - see the [LICENSE](./LICENSE) file for details.
+
+---
+
+**Built with** ❤️ **for the Sui ecosystem**

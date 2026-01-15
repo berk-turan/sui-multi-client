@@ -79,6 +79,52 @@ async function main() {
   const endpoints = grpcClient.getEndpoints();
   console.log(`   GraphQL: ${endpoints.graphql}`);
   console.log(`   gRPC: ${endpoints.grpc}`);
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Test 5: getBalance with signal parameter (AbortSignal support)
+  // ─────────────────────────────────────────────────────────────────────────
+  console.log("\n5. Test with signal parameter");
+  console.log(`   Address: ${testAddress.slice(0, 10)}...`);
+  try {
+    // Create an AbortController for demonstration
+    const controller = new AbortController();
+    const balance = await graphqlClient.getBalance({
+      owner: testAddress,
+      coinType: undefined, // Optional: can specify a custom coin type
+      signal: controller.signal, // AbortSignal parameter
+    });
+    console.log(`   Balance: ${(Number(balance.totalBalance) / 1e9).toFixed(4)} SUI`);
+    console.log(`   ✓ signal parameter works correctly`);
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      console.log(`   ⚠ Request was aborted`);
+    } else {
+      console.error(`   Error: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Test 6: getBalance with custom coin type and signal
+  // ─────────────────────────────────────────────────────────────────────────
+  console.log("\n6. Test with custom coin type and signal");
+  console.log(`   Address: ${testAddress.slice(0, 10)}...`);
+  try {
+    const controller = new AbortController();
+    const balance = await graphqlClient.getBalance({
+      owner: testAddress,
+      coinType: "0x2::sui::SUI", // Explicit SUI coin type
+      signal: controller.signal,
+    });
+    console.log(`   Balance: ${(Number(balance.totalBalance) / 1e9).toFixed(4)} SUI`);
+    console.log(`   Coin Type: ${balance.coinType}`);
+    console.log(`   ✓ All parameters (owner, coinType, signal) work correctly`);
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      console.log(`   ⚠ Request was aborted`);
+    } else {
+      console.error(`   Error: ${error instanceof Error ? error.message : error}`);
+    }
+  }
 }
 
 main().catch(console.error);

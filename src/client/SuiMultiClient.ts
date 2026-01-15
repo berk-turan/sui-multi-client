@@ -20,6 +20,7 @@ import type {
   SuiTransactionBlockResponse,
   PaginatedTransactionResponse,
   ExecuteTransactionBlockParams,
+  GetBalanceParams,
 } from "@mysten/sui/client";
 import { SuiClientGraphQLTransport } from "@mysten/graphql-transport";
 import { ClientConfig, Network, TransportPriority, DEFAULT_METHOD_PREFERENCES } from "../types";
@@ -102,11 +103,12 @@ export class SuiMultiClient extends SuiClient {
   /**
    * Fetches the balance for a specific coin type.
    */
-  override async getBalance(input: { owner: string; coinType?: string }): Promise<CoinBalance> {
+  override async getBalance(input: GetBalanceParams): Promise<CoinBalance> {
+    const coinType: string | undefined = input.coinType ?? undefined;
     const result = await this.executeWithFallback(
       this.getPreference("getBalance"),
-      () => this.grpc!.getBalance(input.owner, input.coinType),
-      () => this.graphql!.getBalance(input.owner, input.coinType)
+      () => this.grpc!.getBalance(input.owner, coinType),
+      () => this.graphql!.getBalance(input.owner, coinType)
     );
 
     if (!result) throw new Error("Failed to get balance");

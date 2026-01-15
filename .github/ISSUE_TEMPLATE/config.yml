@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 📚 Documentation
+    url: https://github.com/berk-turan/sui-multi-client#readme
+    about: Check the README and documentation for answers
+  - name: 💬 Discussion
+    url: https://github.com/berk-turan/sui-multi-client/discussions
+    about: Ask questions and discuss ideas
+  - name: 🔒 Security Issue
+    url: https://github.com/berk-turan/sui-multi-client/security/advisories/new
+    about: Report a security vulnerability (please do NOT open a public issue)

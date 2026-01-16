@@ -123,6 +123,7 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
     }
     
     if (events.length > 0) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       response.events = events.map((ev: any, index: number) => ({
         id: { txDigest: tx.digest || "", eventSeq: String(ev.eventSeq ?? ev.sequenceNumber ?? index) },
         packageId: ev.packageId || ev.package?.address || "",
@@ -142,6 +143,7 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
 
   // Format balance changes
   if (opts.showBalanceChanges && tx.balanceChanges) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     response.balanceChanges = (Array.isArray(tx.balanceChanges) ? tx.balanceChanges : []).map((bc: any) => ({
       owner: bc.address ? { AddressOwner: bc.address } : bc.owner || { AddressOwner: "" },
       coinType: bc.coinType || "",
@@ -153,6 +155,7 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
   if (opts.showObjectChanges && tx.effects?.changedObjects) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const changedObjects = tx.effects.changedObjects as any[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     response.objectChanges = changedObjects.map((obj: any) => {
       // Determine change type from idOperation
       // idOperation: 0 = none, 1 = created, 2 = deleted
@@ -173,6 +176,7 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
       const objectType = obj.objectType || "";
 
       // Build base object change
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const baseChange: any = {
         type: changeType,
         objectId: obj.objectId || "",

@@ -3,7 +3,7 @@
  * @module client/methods/balance
  */
 
-import type { CoinBalance, GetAllBalancesParams, GetBalanceParams, GetCoinsParams, GetCoinMetadataParams, GetReferenceGasPriceParams, PaginatedCoins, CoinMetadata } from "@mysten/sui/client";
+import type { CoinBalance, GetAllBalancesParams, GetBalanceParams, GetCoinsParams, GetCoinMetadataParams, PaginatedCoins, CoinMetadata } from "@mysten/sui/client";
 import type { GraphQLTransport, GrpcTransport } from "../../transport";
 import { TransportPriority } from "../../types";
 import type { GetCoinsParams as TransportGetCoinsParams } from "../../transport/Transport";

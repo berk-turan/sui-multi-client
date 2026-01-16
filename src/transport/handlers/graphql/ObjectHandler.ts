@@ -7,7 +7,7 @@ import { SuiGraphQLClient } from "@mysten/sui/graphql";
 import type { SuiObjectDataOptions, SuiObjectResponse, PaginatedObjectsResponse } from "@mysten/sui/client";
 import { GetOwnedObjectsParams } from "../../Transport";
 import { formatGraphQLObject } from "../../../utils";
-import { GET_OBJECT_QUERY, GET_OBJECTS_QUERY, GET_OWNED_OBJECTS_QUERY } from "../../graphql/queries";
+import { GET_OBJECT_QUERY, GET_OWNED_OBJECTS_QUERY } from "../../graphql/queries";
 
 /**
  * Handler for object-related GraphQL operations.
@@ -54,7 +54,7 @@ export class GraphQLObjectHandler {
     } catch (error) {
       // On error, return null data for all (matching base client behavior)
       console.warn(`GraphQL getObjects exception:`, error);
-      return objectIds.map((id) => ({ data: null }));
+      return objectIds.map(() => ({ data: null }));
     }
   }
 

@@ -41,9 +41,23 @@ export class GraphQLTransactionHandler {
         variables: { digest: params.digest },
       });
 
-      if (result.errors) {
+      // Filter out non-critical errors (like JSON layout calculation failures for events)
+      // These errors don't prevent us from getting the transaction data
+      const criticalErrors = result.errors?.filter((e: any) => {
+        // Ignore errors related to event JSON layout calculation
+        if (e.path && Array.isArray(e.path)) {
+          // If error path includes 'events' or 'contents', it's likely a JSON layout error
+          const pathStr = e.path.join(".");
+          if (pathStr.includes("events") || pathStr.includes("contents") || pathStr.includes("json")) {
+            return false; // Not critical
+          }
+        }
+        return true; // Critical error
+      });
+
+      if (criticalErrors && criticalErrors.length > 0) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const errorMessages = result.errors.map((e: any) => e.message).join(", ");
+        const errorMessages = criticalErrors.map((e: any) => e.message).join(", ");
         throw new Error(`GraphQL errors: ${errorMessages}`);
       }
 
@@ -55,7 +69,8 @@ export class GraphQLTransactionHandler {
       }
       
       // Use options from params (defaults handled in formatGraphQLTransaction)
-      return formatGraphQLTransaction(tx, params.options ?? {});
+      // Pass result to allow event type extraction from errors
+      return formatGraphQLTransaction(tx, params.options ?? {}, result);
     } catch (error) {
       // Log error for debugging
       if (error instanceof Error) {

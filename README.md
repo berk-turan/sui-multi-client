@@ -150,6 +150,7 @@ The following table shows the default transport preferences for each method:
 | `getTransactionBlock`       | `GRAPHQL_FIRST`  | Rich data retrieval (effects, events, etc.)   |
 | `multiGetTransactionBlocks` | `GRAPHQL_FIRST`  | Complex batch queries                         |
 | `queryTransactionBlocks`    | `GRAPHQL_FIRST`  | Complex filtering and querying                |
+| `queryEvents`               | `GRAPHQL_FIRST`  | Complex filtering and querying                |
 | `getCheckpoint`             | `GRPC_FIRST`     | Simple read operation, gRPC is faster         |
 | `executeTransactionBlock`   | `GRPC_ONLY`      | Write operations prefer gRPC                  |
 
@@ -452,6 +453,81 @@ console.log(`Gas price: ${gasPrice.toString()} MIST`);
 console.log(`Gas price: ${Number(gasPrice) / 1e9} SUI`);
 ```
 
+#### `queryEvents(input: QueryEventsParams): Promise<PaginatedEvents>`
+
+Query events with various filters. Supports both GraphQL and gRPC transports with automatic fallback.
+
+```typescript
+// Query events by transaction digest
+const result = await client.queryEvents({
+  query: {
+    Transaction: "2VY3NYLq5FmLftw5HRRHpUvXJG6j5V29NbqYDEUFjXdP",
+  },
+  limit: 50,
+});
+
+console.log(`Found ${result.data.length} events`);
+result.data.forEach((event) => {
+  console.log(`Event ID: ${event.id.txDigest}:${event.id.eventSeq}`);
+  console.log(`Type: ${event.type}`);
+  console.log(`Sender: ${event.sender}`);
+  console.log(`Timestamp: ${event.timestampMs}`);
+  if (event.parsedJson) {
+    console.log(`Data: ${JSON.stringify(event.parsedJson)}`);
+  }
+});
+
+// Query events by event type
+const eventsByType = await client.queryEvents({
+  query: {
+    MoveEventType: "0x2::coin::CoinMetadata",
+  },
+  limit: 20,
+});
+
+// Query events by sender
+const eventsBySender = await client.queryEvents({
+  query: {
+    Sender: "0x123...",
+  },
+  limit: 50,
+});
+
+// Query events by package
+const eventsByPackage = await client.queryEvents({
+  query: {
+    Package: "0x2",
+  },
+  limit: 50,
+});
+
+// Pagination
+if (result.hasNextPage && result.nextCursor) {
+  const nextPage = await client.queryEvents({
+    query: {
+      Transaction: "2VY3NYLq5FmLftw5HRRHpUvXJG6j5V29NbqYDEUFjXdP",
+    },
+    cursor: result.nextCursor,
+    limit: 50,
+  });
+}
+```
+
+**Supported Filters:**
+
+- `Transaction`: Filter by transaction digest
+- `Sender`: Filter by sender address
+- `MoveEventType` / `EventType`: Filter by event type (e.g., `"0x2::coin::CoinMetadata"`)
+- `Package` / `MoveEventPackage`: Filter by package ID
+- `Module` / `MoveEventModule`: Filter by module name
+
+**Transport Behavior:**
+
+- **GraphQL**: Full support for all filters. For transaction digest filter, fetches transaction directly and extracts events (GraphQL Beta schema limitation).
+- **gRPC**: Supports transaction digest filter by fetching transaction and extracting events. Other filters fallback to GraphQL.
+
+**Note**: GraphQL Beta schema doesn't provide `contents.json` for events, so `parsedJson` will be `null` when using GraphQL transport. gRPC transport provides full `parsedJson` data.
+
 #### `executeTransactionBlock(input: ExecuteTransactionBlockParams): Promise<SuiTransactionBlockResponse>`
 
 Execute a signed transaction block.
@@ -521,6 +597,7 @@ Since `SuiMultiClient` extends `SuiClient`, all methods from the base class are 
 - `getTransactionBlock(params)` - ✅ Documented above
 - `multiGetTransactionBlocks(params)` - ✅ Documented above
 - `queryTransactionBlocks(params)` - ✅ Documented above
+- `queryEvents(params)` - ✅ Documented above
 - `executeTransactionBlock(params)` - ✅ Documented above
 - `getCheckpoint(params)` - ✅ Documented above
 
@@ -530,7 +607,6 @@ Since `SuiMultiClient` extends `SuiClient`, all methods from the base class are 
 - `getTotalSupply(params)` - Get total supply of a coin
 - `getCheckpoints(params)` - List checkpoints with pagination
 - `getLatestCheckpointSequenceNumber()` - Get the latest checkpoint sequence number
-- `queryEvents(params)` - Query events
 - `getCurrentEpoch()` - Get current epoch info
 - `getEpochs(params)` - List epochs
 - `getProtocolConfig(params)` - Get protocol configuration
@@ -564,6 +640,8 @@ import type {
   GetCoinsParams,
   GetCoinMetadataParams,
   GetCheckpointParams,
+  QueryEventsParams,
+  PaginatedEvents,
   GetObjectParams,
   MultiGetObjectsParams,
   GetOwnedObjectsParams,
@@ -640,7 +718,53 @@ async function checkHealth() {
 checkHealth();
 ```
 
-### Example 4: Error Handling with Fallback
+### Example 4: Querying Events
+
+```typescript
+import { SuiMultiClient } from "sui-multi-client";
+
+const client = new SuiMultiClient({ network: "devnet" });
+
+// Query events by transaction digest
+const events = await client.queryEvents({
+  query: {
+    Transaction: "2VY3NYLq5FmLftw5HRRHpUvXJG6j8V29NbqYDEUFjXdY",
+  },
+  limit: 50,
+});
+
+console.log(`Found ${events.data.length} events`);
+events.data.forEach((event) => {
+  console.log(`Event: ${event.id.txDigest}:${event.id.eventSeq}`);
+  console.log(`Type: ${event.type}`);
+  console.log(`Sender: ${event.sender}`);
+});
+
+// Query events by type
+const eventsByType = await client.queryEvents({
+  query: {
+    MoveEventType: "0x2::coin::CoinMetadata",
+  },
+  limit: 20,
+});
+
+// Query events by sender with pagination
+let cursor = null;
+do {
+  const result = await client.queryEvents({
+    query: {
+      Sender: "0x123...",
+    },
+    cursor,
+    limit: 50,
+  });
+
+  console.log(`Page: ${result.data.length} events`);
+  cursor = result.nextCursor;
+} while (cursor);
+```
+
+### Example 5: Error Handling with Fallback
 
 ```typescript
 import { SuiMultiClient } from "sui-multi-client";
@@ -666,6 +790,7 @@ See the [`examples/`](./examples/) directory for more complete examples:
 - [`get-balance.ts`](./examples/get-balance.ts) - Balance and coin operations (`getBalance`, `getAllBalances`, `getCoins`, `getCoinMetadata`, `getReferenceGasPrice`)
 - [`get-object.ts`](./examples/get-object.ts) - Object retrieval examples
 - [`get-transactions.ts`](./examples/get-transactions.ts) - Transaction querying
+- [`query-events.ts`](./examples/query-events.ts) - Event querying with filters (`queryEvents`)
 - [`get-dynamic-fields.ts`](./examples/get-dynamic-fields.ts) - Dynamic fields
 - [`get-checkpoint.ts`](./examples/get-checkpoint.ts) - Checkpoint operations
 - [`execute-transaction.ts`](./examples/execute-transaction.ts) - Transaction execution

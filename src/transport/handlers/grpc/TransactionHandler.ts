@@ -470,6 +470,10 @@ export class GrpcTransactionHandler {
     }
     if (options?.showEvents) {
       paths.push("events");
+      // Timestamp is needed for events even if showEffects is false
+      if (!options?.showEffects && !paths.includes("timestamp")) {
+        paths.push("timestamp");
+      }
     }
     if (options?.showBalanceChanges) {
       paths.push("balance_changes");

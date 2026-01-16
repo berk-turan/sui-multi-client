@@ -6,5 +6,6 @@
 export * from "./balance";
 export * from "./object";
 export * from "./transaction";
+export * from "./event";
 export * from "./checkpoint";
 export * from "./common";

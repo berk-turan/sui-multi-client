@@ -6,6 +6,119 @@
 import type { SuiTransactionBlockResponse, SuiTransactionBlockResponseOptions, GasCostSummary, TransactionEffects } from "@mysten/sui/client";
 
 /**
+ * Normalizes parsedJson to match SuiClient format.
+ * Mainly handles variant structures to match SuiClient's format.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeParsedJson(json: any): any {
+  if (!json || typeof json !== "object" || Array.isArray(json)) {
+    return json;
+  }
+
+  const normalized: any = {};
+  for (const [key, value] of Object.entries(json)) {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      // Handle variant structures: SuiClient uses { variant: "Plain", fields: {...} }
+      // gRPC might use { "@variant": "Plain", ... } or { "_variant_name": "Plain", ... }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const valueAny = value as any;
+      if ("@variant" in valueAny || ("_variant_name" in valueAny && !("variant" in valueAny))) {
+        const variantName = valueAny["@variant"] || valueAny._variant_name;
+        const fields = { ...valueAny };
+        // Remove @variant from fields
+        if (fields["@variant"]) {
+          delete fields["@variant"];
+        }
+        // Keep _variant_name in fields (SuiClient includes it)
+        normalized[key] = {
+          variant: variantName,
+          fields: normalizeParsedJson(fields),
+        };
+      } else if ("variant" in valueAny && "fields" in valueAny) {
+        // Already in SuiClient format, just normalize nested values
+        normalized[key] = {
+          variant: valueAny.variant,
+          fields: normalizeParsedJson(valueAny.fields),
+        };
+      } else {
+        // Recursively normalize nested objects
+        normalized[key] = normalizeParsedJson(value);
+      }
+    } else if (Array.isArray(value)) {
+      normalized[key] = value.map((item) => normalizeParsedJson(item));
+    } else {
+      // Keep field names as-is (Move struct fields are already correct)
+      normalized[key] = value;
+    }
+  }
+  
+  return normalized;
+}
+
+/**
+ * Converts protobuf Value (google.protobuf.Value) to plain JSON.
+ * Protobuf Value has a oneof kind field structure.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function convertProtobufValueToJson(value: any): any {
+  if (!value) {
+    return value;
+  }
+
+  // Check for oneofKind structure (protobuf oneof)
+  // Can be: { oneofKind: "stringValue", stringValue: "..." } 
+  // Or nested: { kind: { oneofKind: "structValue", structValue: {...} } }
+  const oneofKind = value.oneofKind;
+  const nestedKind = value.kind;
+  const actualKind = oneofKind || (nestedKind?.oneofKind ? nestedKind.oneofKind : nestedKind);
+  
+  if (!actualKind) {
+    // If no kind, might be a plain object - try to convert nested values
+    if (typeof value === "object" && !Array.isArray(value) && value !== null) {
+      const result: any = {};
+      for (const [key, val] of Object.entries(value)) {
+        if (key !== "oneofKind" && key !== "kind") {
+          result[key] = convertProtobufValueToJson(val);
+        }
+      }
+      return Object.keys(result).length > 0 ? result : value;
+    }
+    return value;
+  }
+
+  if (actualKind === "nullValue" || actualKind === null) {
+    return null;
+  }
+  if (actualKind === "numberValue") {
+    return value.numberValue ?? nestedKind?.numberValue ?? null;
+  }
+  if (actualKind === "stringValue") {
+    return value.stringValue ?? nestedKind?.stringValue ?? null;
+  }
+  if (actualKind === "boolValue") {
+    return value.boolValue ?? nestedKind?.boolValue ?? null;
+  }
+  if (actualKind === "structValue") {
+    const structValue = value.structValue ?? nestedKind?.structValue;
+    if (structValue?.fields) {
+      const result: any = {};
+      for (const [key, fieldValue] of Object.entries(structValue.fields)) {
+        result[key] = convertProtobufValueToJson(fieldValue);
+      }
+      return result;
+    }
+  }
+  if (actualKind === "listValue") {
+    const listValue = value.listValue ?? nestedKind?.listValue;
+    if (listValue?.values) {
+      return listValue.values.map((v: any) => convertProtobufValueToJson(v));
+    }
+  }
+
+  return value;
+}
+
+/**
  * Formats a gRPC ExecutedTransaction to SuiTransactionBlockResponse.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -15,9 +128,10 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
   };
 
   // Parse timestamp from protobuf Timestamp
+  // timestamp.seconds and timestamp.nanos can be bigint
   if (tx.timestamp) {
-    const seconds = Number(tx.timestamp.seconds || 0);
-    const nanos = Number(tx.timestamp.nanos || 0);
+    const seconds = typeof tx.timestamp.seconds === "bigint" ? Number(tx.timestamp.seconds) : Number(tx.timestamp.seconds || 0);
+    const nanos = typeof tx.timestamp.nanos === "bigint" ? Number(tx.timestamp.nanos) : Number(tx.timestamp.nanos || 0);
     response.timestampMs = String(seconds * 1000 + nanos / 1_000_000);
   }
 
@@ -124,17 +238,65 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
     
     if (events.length > 0) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      response.events = events.map((ev: any, index: number) => ({
-        id: { txDigest: tx.digest || "", eventSeq: String(ev.eventSeq ?? ev.sequenceNumber ?? index) },
-        packageId: ev.packageId || ev.package?.address || "",
-        transactionModule: ev.transactionModule ?? ev.module ?? "",
-        sender: ev.sender || ev.senderAddress || "",
-        type: ev.eventType ?? ev.type ?? "",
-        parsedJson: ev.json ?? ev.parsedJson ?? {},
-        bcs: ev.contents?.value ? Buffer.from(ev.contents.value).toString("base64") : ev.bcs || ev.eventBcs || "",
-        bcsEncoding: "base58" as const,
-        timestampMs: response.timestampMs || ev.timestampMs || "",
-      }));
+      response.events = events.map((ev: any, index: number) => {
+        // Parse parsedJson from gRPC protobuf Value format
+        let parsedJson: any = null;
+        if (ev.json) {
+          // gRPC returns google.protobuf.Value which can be converted to JSON
+          // Try to parse it as JSON if it's a string, otherwise use the value directly
+          if (typeof ev.json === "string") {
+            try {
+              parsedJson = JSON.parse(ev.json);
+            } catch {
+              parsedJson = ev.json;
+            }
+          } else if (ev.json.kind || ev.json.oneofKind) {
+            // Protobuf Value type with kind/oneofKind field
+            // Convert protobuf Value to plain JSON
+            parsedJson = convertProtobufValueToJson(ev.json);
+          } else {
+            parsedJson = ev.json;
+          }
+        } else if (ev.parsedJson) {
+          parsedJson = ev.parsedJson;
+        }
+
+        // BCS encoding: SuiClient uses base64, convert from base58 if needed
+        let bcs = ev.bcs || ev.eventBcs || "";
+        if (ev.contents?.value) {
+          // gRPC provides BCS as Uint8Array, convert to base64
+          bcs = Buffer.from(ev.contents.value).toString("base64");
+        }
+
+        // Ensure timestampMs is always set from transaction timestamp
+        // Priority: event's own timestampMs > event's timestamp > transaction timestamp
+        let timestampMs = ev.timestampMs || "";
+        if (!timestampMs && ev.timestamp) {
+          timestampMs = String(new Date(ev.timestamp).getTime());
+        }
+        if (!timestampMs && response.timestampMs) {
+          timestampMs = response.timestampMs;
+        }
+        
+        // Normalize parsedJson to match SuiClient format
+        // SuiClient uses snake_case for Move struct fields, and specific structure for variants
+        let normalizedParsedJson = parsedJson;
+        if (parsedJson && typeof parsedJson === "object") {
+          normalizedParsedJson = normalizeParsedJson(parsedJson);
+        }
+
+        return {
+          id: { txDigest: tx.digest || "", eventSeq: String(ev.eventSeq ?? ev.sequenceNumber ?? index) },
+          packageId: ev.packageId || ev.package?.address || "",
+          transactionModule: ev.transactionModule ?? ev.module ?? "",
+          sender: ev.sender || ev.senderAddress || "",
+          type: ev.eventType ?? ev.type ?? "",
+          parsedJson: normalizedParsedJson,
+          bcs,
+          bcsEncoding: "base64" as const, // SuiClient uses base64 for consistency
+          timestampMs,
+        };
+      });
     } else {
       // Even if no events, set empty array if showEvents is requested (for consistency)
       response.events = [];
@@ -211,7 +373,7 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
  * Formats a GraphQL transaction response to SuiTransactionBlockResponse.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function formatGraphQLTransaction(tx: any, opts: SuiTransactionBlockResponseOptions = {}): SuiTransactionBlockResponse {
+export function formatGraphQLTransaction(tx: any, opts: SuiTransactionBlockResponseOptions = {}, result?: any): SuiTransactionBlockResponse {
   const response: SuiTransactionBlockResponse = {
     digest: tx.digest || "",
   };
@@ -303,16 +465,55 @@ export function formatGraphQLTransaction(tx: any, opts: SuiTransactionBlockRespo
   if (opts.showEvents && tx.effects?.events?.nodes) {
     response.events = tx.effects.events.nodes.map(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (ev: any, index: number) => ({
-        id: { txDigest: tx.digest || "", eventSeq: String(ev.sequenceNumber || index) },
-        packageId: ev.transactionModule?.package?.address || "",
-        transactionModule: ev.transactionModule?.name || "",
-        sender: ev.sender?.address || "",
-        type: ev.contents?.type?.repr || "",
-        parsedJson: ev.contents?.json || {},
-        bcs: ev.eventBcs || "",
-        timestampMs: ev.timestamp ? String(new Date(ev.timestamp).getTime()) : response.timestampMs,
-      })
+      (ev: any, index: number) => {
+        // Extract event type from contents.type.repr (Beta schema)
+        let eventType = ev.contents?.type?.repr || "";
+        
+        // If type is missing, try to extract from GraphQL errors (JSON layout calculation failures)
+        // This happens when GraphQL can't calculate JSON layout but event data is still available
+        if (!eventType && result?.errors) {
+          // Find error for this specific event
+          const errorForEvent = result.errors.find((err: any) => {
+            if (err.path && Array.isArray(err.path)) {
+              const pathStr = err.path.join(".");
+              // Error path format: ['transaction', 'effects', 'events', 'nodes', index, ...]
+              return pathStr.includes(`events.nodes.${index}`) || 
+                     (err.path.length >= 5 && err.path[4] === index);
+            }
+            return false;
+          });
+          
+          if (errorForEvent?.message) {
+            // Extract type from error message: "Error calculating layout for 0x...::event::EventWrapper<...>"
+            // Match the full type including the closing >
+            const typeMatch = errorForEvent.message.match(/(0x[a-f0-9]+::[^:]+::[^>]+>?)/i);
+            if (typeMatch) {
+              eventType = typeMatch[1];
+              // Ensure it ends with > if it's a generic type
+              if (eventType.includes("<") && !eventType.endsWith(">")) {
+                eventType += ">";
+              }
+            }
+          }
+        }
+        
+        // Ensure type ends with > if it's a generic type (for consistency with SuiClient)
+        if (eventType && eventType.includes("<") && !eventType.endsWith(">")) {
+          eventType += ">";
+        }
+        
+        return {
+          id: { txDigest: tx.digest || "", eventSeq: String(ev.sequenceNumber || index) },
+          packageId: ev.transactionModule?.package?.address || "",
+          transactionModule: ev.transactionModule?.name || "",
+          sender: ev.sender?.address || "",
+          type: eventType,
+          parsedJson: ev.contents?.json || null,
+          bcs: ev.eventBcs || ev.contents?.bcs || "",
+          bcsEncoding: "base64" as const, // SuiClient uses base64 for consistency
+          timestampMs: ev.timestamp ? String(new Date(ev.timestamp).getTime()) : response.timestampMs,
+        };
+      }
     );
   }
 

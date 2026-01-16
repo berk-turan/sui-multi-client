@@ -15,6 +15,7 @@ import type {
   PaginatedCoins,
   CoinMetadata,
   Checkpoint,
+  PaginatedEvents,
 } from "@mysten/sui/client";
 import {
   Transport,
@@ -27,9 +28,10 @@ import {
   ExecuteTransactionBlockTransportParams,
   GetCoinsParams,
   GetCheckpointParams,
+  QueryEventsParams,
 } from "./Transport";
 import { BalanceResponse, Network } from "../types";
-import { GrpcBalanceHandler, GrpcObjectHandler, GrpcDynamicFieldHandler, GrpcTransactionHandler } from "./handlers/grpc";
+import { GrpcBalanceHandler, GrpcObjectHandler, GrpcDynamicFieldHandler, GrpcTransactionHandler, GrpcEventHandler } from "./handlers/grpc";
 
 /**
  * gRPC transport implementation using Sui's official gRPC API.
@@ -41,6 +43,7 @@ export class GrpcTransport extends Transport {
   private readonly objectHandler: GrpcObjectHandler;
   private readonly dynamicFieldHandler: GrpcDynamicFieldHandler;
   private readonly transactionHandler: GrpcTransactionHandler;
+  private readonly eventHandler: GrpcEventHandler;
 
   constructor(endpoint: string, network: Network = "mainnet") {
     super(endpoint);
@@ -49,6 +52,10 @@ export class GrpcTransport extends Transport {
     this.objectHandler = new GrpcObjectHandler(this.client);
     this.dynamicFieldHandler = new GrpcDynamicFieldHandler(this.client, this.objectHandler);
     this.transactionHandler = new GrpcTransactionHandler(this.client, this);
+    this.eventHandler = new GrpcEventHandler(this.client, async (params) => {
+      const tx = await this.getTransactionBlock(params);
+      return tx ? { events: tx.events || null, timestampMs: tx.timestampMs || undefined } : null;
+    });
   }
 
   async isAvailable(): Promise<boolean> {
@@ -250,5 +257,9 @@ export class GrpcTransport extends Transport {
     };
 
     return checkpointResult;
+  }
+
+  async queryEvents(params: QueryEventsParams): Promise<PaginatedEvents> {
+    return this.eventHandler.queryEvents(params);
   }
 }

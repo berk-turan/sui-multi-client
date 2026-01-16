@@ -16,6 +16,9 @@ import type {
   PaginatedCoins,
   CoinMetadata,
   Checkpoint,
+  PaginatedEvents,
+  SuiEventFilter,
+  EventId,
 } from "@mysten/sui/client";
 import { BalanceResponse } from "../types";
 
@@ -89,6 +92,14 @@ export interface GetCheckpointParams {
   id: string;
 }
 
+/** Parameters for queryEvents */
+export interface QueryEventsParams {
+  query: SuiEventFilter;
+  cursor?: EventId | null;
+  limit?: number | null;
+  order?: "ascending" | "descending" | null;
+}
+
 /**
  * Abstract base class for Sui network transports.
  * @abstract
@@ -152,4 +163,7 @@ export abstract class Transport {
 
   /** Returns information about a given checkpoint. */
   abstract getCheckpoint(params: GetCheckpointParams): Promise<Checkpoint>;
+
+  /** Queries events with filters. */
+  abstract queryEvents(params: QueryEventsParams): Promise<PaginatedEvents>;
 }

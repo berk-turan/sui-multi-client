@@ -29,6 +29,8 @@ import type {
   PaginatedCoins,
   CoinMetadata,
   Checkpoint,
+  QueryEventsParams,
+  PaginatedEvents,
 } from "@mysten/sui/client";
 import { SuiClientGraphQLTransport } from "@mysten/graphql-transport";
 import { ClientConfig, Network, TransportPriority, DEFAULT_METHOD_PREFERENCES } from "../types";
@@ -38,6 +40,7 @@ import * as BalanceMethods from "./methods/balance";
 import * as ObjectMethods from "./methods/object";
 import * as TransactionMethods from "./methods/transaction";
 import * as CheckpointMethods from "./methods/checkpoint";
+import * as EventMethods from "./methods/event";
 
 /**
  * Multi-transport Sui client supporting both GraphQL and gRPC protocols.
@@ -213,6 +216,17 @@ export class SuiMultiClient extends SuiClient {
    */
   override async getCheckpoint(input: GetCheckpointParams): Promise<Checkpoint> {
     return CheckpointMethods.executeGetCheckpoint(this.graphql, this.grpc, this.getPreference("getCheckpoint"), input);
+  }
+
+  // ============================================================================
+  // Event Methods
+  // ============================================================================
+
+  /**
+   * Queries events with filters.
+   */
+  override async queryEvents(input: QueryEventsParams): Promise<PaginatedEvents> {
+    return EventMethods.executeQueryEvents(this.graphql, this.grpc, this.getPreference("queryEvents"), input);
   }
 
   // ============================================================================

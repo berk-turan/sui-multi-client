@@ -14,6 +14,7 @@ import type {
   PaginatedCoins,
   CoinMetadata,
   Checkpoint,
+  PaginatedEvents,
 } from "@mysten/sui/client";
 import {
   Transport,
@@ -26,6 +27,7 @@ import {
   ExecuteTransactionBlockTransportParams,
   GetCoinsParams,
   GetCheckpointParams,
+  QueryEventsParams,
 } from "./Transport";
 import { BalanceResponse } from "../types";
 import { HEALTH_CHECK_QUERY } from "./graphql/queries";
@@ -34,6 +36,7 @@ import {
   GraphQLObjectHandler,
   GraphQLDynamicFieldHandler,
   GraphQLTransactionHandler,
+  GraphQLEventHandler,
 } from "./handlers/graphql";
 
 /**
@@ -46,6 +49,7 @@ export class GraphQLTransport extends Transport {
   private readonly objectHandler: GraphQLObjectHandler;
   private readonly dynamicFieldHandler: GraphQLDynamicFieldHandler;
   private readonly transactionHandler: GraphQLTransactionHandler;
+  private readonly eventHandler: GraphQLEventHandler;
 
   constructor(endpoint: string) {
     super(endpoint);
@@ -54,6 +58,10 @@ export class GraphQLTransport extends Transport {
     this.objectHandler = new GraphQLObjectHandler(this.client);
     this.dynamicFieldHandler = new GraphQLDynamicFieldHandler(this.client, this.objectHandler);
     this.transactionHandler = new GraphQLTransactionHandler(this.client, this);
+    this.eventHandler = new GraphQLEventHandler(this.client, async (params) => {
+      const tx = await this.getTransactionBlock(params);
+      return tx ? { events: tx.events || null } : null;
+    });
   }
 
   async isAvailable(): Promise<boolean> {
@@ -122,5 +130,9 @@ export class GraphQLTransport extends Transport {
 
   async getCheckpoint(params: GetCheckpointParams): Promise<Checkpoint> {
     return this.transactionHandler.getCheckpoint(params);
+  }
+
+  async queryEvents(params: QueryEventsParams): Promise<PaginatedEvents> {
+    return this.eventHandler.queryEvents(params);
   }
 }

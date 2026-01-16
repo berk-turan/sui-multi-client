@@ -27,54 +27,86 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
     response.checkpoint = String(tx.checkpoint);
   }
 
-  // Format effects
-  if (opts.showEffects && tx.effects) {
-    const effects = tx.effects;
+  // Format effects - always include if showEffects is true (required by useSignAndExecuteTransaction)
+  if (opts.showEffects) {
+    // Try to find effects in various locations (gRPC response structure can vary)
+    const effects = tx.effects || tx.data?.effects || tx.response?.effects || tx.transaction?.effects;
     
-    // Checkpoint might be in effects.checkpoint.sequenceNumber
-    if (!response.checkpoint && effects.checkpoint?.sequenceNumber !== undefined) {
-      response.checkpoint = String(effects.checkpoint.sequenceNumber);
-    }
-    const gasUsed = effects.gasUsed || effects.gasSummary; // Support both field names
-    const gasSummary: GasCostSummary = {
-      storageCost: String(gasUsed?.storageCost || 0),
-      storageRebate: String(gasUsed?.storageRebate || 0),
-      computationCost: String(gasUsed?.computationCost || 0),
-      nonRefundableStorageFee: String(gasUsed?.nonRefundableStorageFee || 0),
+    let status: "success" | "failure" = "success";
+    let executedEpoch = "0";
+    let gasSummary: GasCostSummary = {
+      storageCost: "0",
+      storageRebate: "0",
+      computationCost: "0",
+      nonRefundableStorageFee: "0",
     };
 
-    // Parse status: ExecutionStatus has success?: boolean
-    const statusValue = effects.status;
-    let status: "success" | "failure";
-    if (statusValue?.success === true) {
-      status = "success";
-    } else if (statusValue?.success === false) {
-      status = "failure";
-    } else if (typeof statusValue === "number") {
-      status = statusValue === 1 ? "success" : "failure";
-    } else if (statusValue?.status) {
-      status = statusValue.status === "success" ? "success" : "failure";
+    // If effects data exists, parse it
+    if (effects) {
+      // Checkpoint might be in effects.checkpoint.sequenceNumber
+      if (!response.checkpoint && effects.checkpoint?.sequenceNumber !== undefined) {
+        response.checkpoint = String(effects.checkpoint.sequenceNumber);
+      }
+      
+      const gasUsed = effects.gasUsed || effects.gasSummary; // Support both field names
+      gasSummary = {
+        storageCost: String(gasUsed?.storageCost || 0),
+        storageRebate: String(gasUsed?.storageRebate || 0),
+        computationCost: String(gasUsed?.computationCost || 0),
+        nonRefundableStorageFee: String(gasUsed?.nonRefundableStorageFee || 0),
+      };
+
+      // Parse status: ExecutionStatus has success?: boolean
+      const statusValue = effects.status;
+      if (statusValue?.success === true) {
+        status = "success";
+      } else if (statusValue?.success === false) {
+        status = "failure";
+      } else if (typeof statusValue === "number") {
+        status = statusValue === 1 ? "success" : "failure";
+      } else if (statusValue?.status) {
+        status = statusValue.status === "success" ? "success" : "failure";
+      }
+
+      // Parse epoch (bigint to string)
+      executedEpoch = String(effects.epoch || effects.executedEpoch || 0);
+
+      const transactionEffects: TransactionEffects = {
+        messageVersion: "v1" as const,
+        status: { status },
+        executedEpoch: executedEpoch,
+        gasUsed: gasSummary,
+        transactionDigest: tx.digest || response.digest || "",
+        modifiedAtVersions: effects.modifiedAtVersions || [],
+        sharedObjects: effects.sharedObjects || [],
+        created: effects.created || [],
+        mutated: effects.mutated || [],
+        deleted: effects.deleted || [],
+        gasObject: effects.gasObject || { owner: { AddressOwner: "" }, reference: { objectId: "", version: "0", digest: "" } },
+        dependencies: effects.dependencies || [],
+      };
+
+      // useSignAndExecuteTransaction expects effects to be in a specific format
+      // Ensure status field is properly formatted: { status: { status: "success" | "failure" } }
+      response.effects = transactionEffects;
     } else {
-      status = "success"; // default
+      // If effects don't exist but showEffects is true, create minimal effects structure
+      // This is required by useSignAndExecuteTransaction hook
+      response.effects = {
+        messageVersion: "v1" as const,
+        status: { status: "success" },
+        executedEpoch: "0",
+        gasUsed: gasSummary,
+        transactionDigest: tx.digest || response.digest || "",
+        modifiedAtVersions: [],
+        sharedObjects: [],
+        created: [],
+        mutated: [],
+        deleted: [],
+        gasObject: { owner: { AddressOwner: "" }, reference: { objectId: "", version: "0", digest: "" } },
+        dependencies: [],
+      } as TransactionEffects;
     }
-
-    // Parse epoch (bigint to string)
-    const executedEpoch = effects.epoch || effects.executedEpoch || 0;
-
-    response.effects = {
-      messageVersion: "v1" as const,
-      status: { status },
-      executedEpoch: String(executedEpoch),
-      gasUsed: gasSummary,
-      transactionDigest: tx.digest || "",
-      modifiedAtVersions: effects.modifiedAtVersions || [],
-      sharedObjects: effects.sharedObjects || [],
-      created: effects.created || [],
-      mutated: effects.mutated || [],
-      deleted: effects.deleted || [],
-      gasObject: effects.gasObject || { owner: { AddressOwner: "" }, reference: { objectId: "", version: "0", digest: "" } },
-      dependencies: effects.dependencies || [],
-    } as TransactionEffects;
   }
 
   // Format transaction input

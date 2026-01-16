@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * @fileoverview gRPC transport implementation for Sui network.
  * @module transport/GrpcTransport
@@ -11,6 +12,9 @@ import type {
   DynamicFieldPage,
   SuiTransactionBlockResponse,
   PaginatedTransactionResponse,
+  PaginatedCoins,
+  CoinMetadata,
+  Checkpoint,
 } from "@mysten/sui/client";
 import {
   Transport,
@@ -21,6 +25,8 @@ import {
   MultiGetTransactionBlocksParams,
   QueryTransactionBlocksParams,
   ExecuteTransactionBlockTransportParams,
+  GetCoinsParams,
+  GetCheckpointParams,
 } from "./Transport";
 import { BalanceResponse, Network } from "../types";
 import { GrpcBalanceHandler, GrpcObjectHandler, GrpcDynamicFieldHandler, GrpcTransactionHandler } from "./handlers/grpc";
@@ -96,5 +102,153 @@ export class GrpcTransport extends Transport {
 
   async executeTransactionBlock(params: ExecuteTransactionBlockTransportParams): Promise<SuiTransactionBlockResponse> {
     return this.transactionHandler.executeTransactionBlock(params);
+  }
+
+  async getReferenceGasPrice(): Promise<bigint> {
+    const result = await this.client.core.getReferenceGasPrice();
+    // gRPC core client returns GetReferenceGasPriceResponse with referenceGasPrice field
+    return BigInt(result.referenceGasPrice ?? "0");
+  }
+
+  async getCoins(params: GetCoinsParams): Promise<PaginatedCoins> {
+    const result = await this.client.core.getCoins({
+      address: params.owner,
+      coinType: params.coinType ?? "0x2::sui::SUI",
+      ...(params.cursor && { cursor: params.cursor }),
+      ...(params.limit && { limit: params.limit }),
+    });
+    // Convert gRPC GetCoinsResponse (CoinResponse[]) to PaginatedCoins format (CoinStruct[])
+    // CoinResponse extends ObjectResponse, so we need to extract coinType from the object data
+    const coinType = params.coinType ?? "0x2::sui::SUI";
+    return {
+      data: (result.objects ?? []).map((coin) => ({
+        coinObjectId: coin.id ?? "",
+        coinType: coinType, // Use the requested coinType
+        balance: coin.balance ?? "0",
+        digest: coin.digest ?? "",
+        previousTransaction: coin.previousTransaction ?? "",
+        version: coin.version ?? "",
+      })),
+      nextCursor: result.cursor ?? null,
+      hasNextPage: result.hasNextPage ?? false,
+    };
+  }
+
+  async getCoinMetadata(coinType: string): Promise<CoinMetadata | null> {
+    const result = await this.client.stateService.getCoinInfo({ coinType });
+    const { response } = result;
+    if (!response || !response.metadata) return null;
+
+    // Convert gRPC CoinMetadata to CoinMetadata format
+    const metadata = response.metadata;
+    return {
+      decimals: metadata.decimals ?? 0,
+      name: metadata.name ?? "",
+      symbol: metadata.symbol ?? "",
+      description: metadata.description ?? "",
+      iconUrl: metadata.iconUrl ?? null,
+      id: metadata.id ?? null,
+    };
+  }
+
+  async getCheckpoint(params: GetCheckpointParams): Promise<Checkpoint> {
+    // Parse checkpoint ID - can be sequence number or digest
+    const checkpointId = params.id.includes("0x")
+      ? { oneofKind: "digest" as const, digest: params.id }
+      : { oneofKind: "sequenceNumber" as const, sequenceNumber: BigInt(params.id) };
+
+    const result = await this.client.ledgerService.getCheckpoint({
+      checkpointId,
+    });
+    const { response } = result;
+    if (!response || !response.checkpoint) {
+      throw new Error(`Checkpoint ${params.id} not found: ${!response ? "No response" : "No checkpoint in response"}`);
+    }
+
+    const grpcCheckpoint = response.checkpoint;
+
+    // gRPC Checkpoint can have summary directly or in a different structure
+    // Try to get summary from different possible locations
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let summary = (grpcCheckpoint as any).summary;
+    if (!summary && (grpcCheckpoint as any).data) {
+      summary = (grpcCheckpoint as any).data.summary;
+    }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if (!summary && (grpcCheckpoint as any).sequenceNumber !== undefined) {
+      // If summary is not available, try to construct minimal checkpoint from available fields
+      // This is a fallback for cases where summary is not in the response
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cp = grpcCheckpoint as any;
+      summary = {
+        sequenceNumber: cp.sequenceNumber,
+        epoch: cp.epoch,
+        digest: cp.digest,
+        totalNetworkTransactions: cp.networkTotalTransactions,
+        previousDigest: cp.previousDigest,
+        timestamp: cp.timestamp,
+        epochRollingGasCostSummary: cp.epochRollingGasCostSummary,
+        commitments: cp.commitments,
+      };
+    }
+
+    if (!summary) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      throw new Error(`Checkpoint ${params.id}: No summary in checkpoint response. Available fields: ${Object.keys(grpcCheckpoint as any).join(", ")}`);
+    }
+
+    // Extract transaction digests from ExecutedTransaction array or CheckpointContents
+    const transactionDigests: string[] = [];
+    if (grpcCheckpoint.transactions && grpcCheckpoint.transactions.length > 0) {
+      // ExecutedTransaction[] has digest field directly
+      for (const tx of grpcCheckpoint.transactions) {
+        if (tx.digest) {
+          transactionDigests.push(tx.digest);
+        }
+      }
+    } else if (grpcCheckpoint.contents?.transactions) {
+      // Transactions are in CheckpointContents (CheckpointedTransactionInfo[])
+      for (const tx of grpcCheckpoint.contents.transactions) {
+        if (tx.transaction) {
+          transactionDigests.push(tx.transaction);
+        }
+      }
+    }
+
+    // Map gRPC checkpoint fields to SuiClient Checkpoint format
+    const checkpointResult: Checkpoint = {
+      epoch: summary.epoch?.toString() ?? "0",
+      sequenceNumber: summary.sequenceNumber?.toString() ?? "0",
+      digest: grpcCheckpoint.digest ?? summary.digest ?? "",
+      networkTotalTransactions: summary.totalNetworkTransactions?.toString() ?? "0",
+      previousDigest: summary.previousDigest ?? undefined,
+      epochRollingGasCostSummary: summary.epochRollingGasCostSummary
+        ? {
+            computationCost: summary.epochRollingGasCostSummary.computationCost?.toString() ?? "0",
+            storageCost: summary.epochRollingGasCostSummary.storageCost?.toString() ?? "0",
+            storageRebate: summary.epochRollingGasCostSummary.storageRebate?.toString() ?? "0",
+            nonRefundableStorageFee: summary.epochRollingGasCostSummary.nonRefundableStorageFee?.toString() ?? "0",
+          }
+        : {
+            computationCost: "0",
+            storageCost: "0",
+            storageRebate: "0",
+            nonRefundableStorageFee: "0",
+          },
+      timestampMs: summary.timestamp?.seconds ? (Number(summary.timestamp.seconds) * 1000 + (summary.timestamp.nanos ?? 0) / 1000000).toString() : "0",
+      transactions: transactionDigests,
+      checkpointCommitments:
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        summary.commitments?.map((c: any) => {
+          // Convert string digest to number[] for ECMHLiveObjectSetDigest
+          const digestBytes = c.digest ? Array.from(new TextEncoder().encode(c.digest)) : [];
+          return {
+            ECMHLiveObjectSetDigest: { digest: digestBytes },
+          };
+        }) ?? [],
+      validatorSignature: grpcCheckpoint.signature ? JSON.stringify(grpcCheckpoint.signature) : "",
+    };
+
+    return checkpointResult;
   }
 }

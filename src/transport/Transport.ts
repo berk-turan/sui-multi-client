@@ -13,6 +13,9 @@ import type {
   SuiTransactionBlockResponseOptions,
   PaginatedTransactionResponse,
   TransactionFilter,
+  PaginatedCoins,
+  CoinMetadata,
+  Checkpoint,
 } from "@mysten/sui/client";
 import { BalanceResponse } from "../types";
 
@@ -73,6 +76,19 @@ export interface ExecuteTransactionBlockTransportParams {
   requestType?: "WaitForEffectsCert" | "WaitForLocalExecution" | "WaitForTransactionCert";
 }
 
+/** Parameters for getCoins */
+export interface GetCoinsParams {
+  owner: string;
+  coinType?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+/** Parameters for getCheckpoint */
+export interface GetCheckpointParams {
+  id: string;
+}
+
 /**
  * Abstract base class for Sui network transports.
  * @abstract
@@ -124,4 +140,16 @@ export abstract class Transport {
 
   /** Executes a signed transaction block. */
   abstract executeTransactionBlock(params: ExecuteTransactionBlockTransportParams): Promise<SuiTransactionBlockResponse>;
+
+  /** Gets the reference gas price for the network. */
+  abstract getReferenceGasPrice(): Promise<bigint>;
+
+  /** Gets all Coin objects owned by an address. */
+  abstract getCoins(params: GetCoinsParams): Promise<PaginatedCoins>;
+
+  /** Fetches CoinMetadata for a given coin type. */
+  abstract getCoinMetadata(coinType: string): Promise<CoinMetadata | null>;
+
+  /** Returns information about a given checkpoint. */
+  abstract getCheckpoint(params: GetCheckpointParams): Promise<Checkpoint>;
 }

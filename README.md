@@ -349,6 +349,33 @@ if (result.hasNextPage && result.nextCursor) {
 }
 ```
 
+#### `getCoinMetadata(input: GetCoinMetadataParams): Promise<CoinMetadata | null>`
+
+Fetches CoinMetadata for a given coin type.
+
+```typescript
+const metadata = await client.getCoinMetadata({
+  coinType: "0x2::sui::SUI",
+});
+
+if (metadata) {
+  console.log(`Name: ${metadata.name}`);
+  console.log(`Symbol: ${metadata.symbol}`);
+  console.log(`Decimals: ${metadata.decimals}`);
+  console.log(`Description: ${metadata.description}`);
+}
+```
+
+#### `getReferenceGasPrice(input?: GetReferenceGasPriceParams): Promise<bigint>`
+
+Gets the reference gas price for the network.
+
+```typescript
+const gasPrice = await client.getReferenceGasPrice();
+console.log(`Gas price: ${gasPrice.toString()} MIST`);
+console.log(`Gas price: ${Number(gasPrice) / 1e9} SUI`);
+```
+
 #### `executeTransactionBlock(input: ExecuteTransactionBlockParams): Promise<SuiTransactionBlockResponse>`
 
 Execute a signed transaction block.

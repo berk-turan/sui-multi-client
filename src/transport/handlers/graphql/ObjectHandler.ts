@@ -36,19 +36,25 @@ export class GraphQLObjectHandler {
     if (!objectIds.length) return [];
 
     try {
-      const result = await this.client.query({ query: GET_OBJECTS_QUERY, variables: { ids: objectIds } });
-      const nodes = result.data?.objects?.nodes;
-      if (result.errors || !nodes) {
-        return objectIds.map((id) => ({ data: null, error: { code: "notExists" as const, object_id: id } }));
-      }
-
-      const objectMap = new Map(nodes.filter(Boolean).map((o) => [o!.address, formatGraphQLObject(o, options)]));
-      return objectIds.map((id) => {
-        const data = objectMap.get(id);
-        return data ? { data } : { data: null, error: { code: "notExists" as const, object_id: id } };
+      // GraphQL Beta doesn't support objectIds filter in objects query
+      // Instead, we need to query each object individually and combine results
+      // Use Promise.all to query all objects in parallel
+      const objectPromises = objectIds.map((id) => this.getObject(id, options));
+      const results = await Promise.all(objectPromises);
+      
+      // Return results matching input order - match base client format
+      return results.map((response): SuiObjectResponse => {
+        // Match base client format: if object exists, return { data }, if not, return { data: null }
+        // Base client doesn't include error field in multiGetObjects when object doesn't exist
+        if (response.data) {
+          return { data: response.data };
+        }
+        return { data: null };
       });
-    } catch {
-      return objectIds.map((id) => ({ data: null, error: { code: "notExists" as const, object_id: id } }));
+    } catch (error) {
+      // On error, return null data for all (matching base client behavior)
+      console.warn(`GraphQL getObjects exception:`, error);
+      return objectIds.map((id) => ({ data: null }));
     }
   }
 
@@ -57,11 +63,17 @@ export class GraphQLObjectHandler {
    */
   async getOwnedObjects(params: GetOwnedObjectsParams): Promise<PaginatedObjectsResponse> {
     try {
+      const filter: { type?: string | null } | null = params.filter
+        ? {
+            type: params.filter.structType || params.filter.objectType || null,
+          }
+        : null;
+
       const result = await this.client.query({
         query: GET_OWNED_OBJECTS_QUERY,
         variables: {
-          owner: params.owner,
-          type: params.filter?.structType || params.filter?.objectType,
+          address: params.owner,
+          filter,
           first: params.limit || 50,
           after: params.cursor,
         },

@@ -101,18 +101,43 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
   }
 
   // Format events
-  if (opts.showEvents && tx.events) {
-    response.events =
-      tx.events.events?.map((ev: any) => ({
-        id: { txDigest: tx.digest || "", eventSeq: String(ev.eventSeq || 0) },
-        packageId: ev.packageId || "",
-        transactionModule: ev.transactionModule || "",
-        sender: ev.sender || "",
-        type: ev.type || "",
-        parsedJson: ev.parsedJson || {},
-        bcs: ev.bcs || "",
-        timestampMs: response.timestampMs,
-      })) || [];
+  // gRPC ExecutedTransaction has events at tx.events (TransactionEvents type)
+  // TransactionEvents has an events array field: { events: Event[] }
+  if (opts.showEvents) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let events: any[] = [];
+    
+    // gRPC ExecutedTransaction.events is TransactionEvents type which has .events array
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const transactionEvents = tx.events as any;
+    if (transactionEvents?.events && Array.isArray(transactionEvents.events)) {
+      events = transactionEvents.events;
+    }
+    // Fallback: Try direct array (should not happen but handle it)
+    else if (tx.events && Array.isArray(tx.events)) {
+      events = tx.events;
+    }
+    // Fallback: Try tx.effects?.events (if events are in effects)
+    else if (tx.effects?.events && Array.isArray(tx.effects.events)) {
+      events = tx.effects.events;
+    }
+    
+    if (events.length > 0) {
+      response.events = events.map((ev: any, index: number) => ({
+        id: { txDigest: tx.digest || "", eventSeq: String(ev.eventSeq ?? ev.sequenceNumber ?? index) },
+        packageId: ev.packageId || ev.package?.address || "",
+        transactionModule: ev.transactionModule ?? ev.module ?? "",
+        sender: ev.sender || ev.senderAddress || "",
+        type: ev.eventType ?? ev.type ?? "",
+        parsedJson: ev.json ?? ev.parsedJson ?? {},
+        bcs: ev.contents?.value ? Buffer.from(ev.contents.value).toString("base64") : ev.bcs || ev.eventBcs || "",
+        bcsEncoding: "base58" as const,
+        timestampMs: response.timestampMs || ev.timestampMs || "",
+      }));
+    } else {
+      // Even if no events, set empty array if showEvents is requested (for consistency)
+      response.events = [];
+    }
   }
 
   // Format balance changes
@@ -186,6 +211,18 @@ export function formatGraphQLTransaction(tx: any, opts: SuiTransactionBlockRespo
   const response: SuiTransactionBlockResponse = {
     digest: tx.digest || "",
   };
+
+  // Always include checkpoint if available (for consistency with SuiClient response)
+  if (tx.effects?.checkpoint?.sequenceNumber) {
+    response.checkpoint = String(tx.effects.checkpoint.sequenceNumber);
+  }
+  
+  // Always include timestampMs if available
+  if (tx.effects?.timestamp) {
+    response.timestampMs = String(new Date(tx.effects.timestamp).getTime());
+  } else if (tx.timestamp) {
+    response.timestampMs = String(new Date(tx.timestamp).getTime());
+  }
 
   if (opts.showEffects && tx.effects) {
     const effects = tx.effects;

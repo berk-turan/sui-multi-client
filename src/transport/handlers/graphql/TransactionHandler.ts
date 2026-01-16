@@ -5,15 +5,22 @@
 
 import { SuiGraphQLClient } from "@mysten/sui/graphql";
 import { parse } from "graphql/language/parser";
-import type { SuiTransactionBlockResponse, PaginatedTransactionResponse } from "@mysten/sui/client";
+import type { SuiTransactionBlockResponse, PaginatedTransactionResponse, Checkpoint } from "@mysten/sui/client";
 import {
   GetTransactionBlockParams,
   MultiGetTransactionBlocksParams,
   QueryTransactionBlocksParams,
   ExecuteTransactionBlockTransportParams,
+  GetCheckpointParams,
 } from "../../Transport";
 import { formatGraphQLTransaction } from "../../../utils";
-import { GET_TRANSACTION_BLOCK_QUERY, QUERY_TRANSACTION_BLOCKS_QUERY, EXECUTE_TRANSACTION_MUTATION, TRANSACTION_FIELDS_FRAGMENT } from "../../graphql/queries";
+import {
+  GET_TRANSACTION_BLOCK_QUERY,
+  QUERY_TRANSACTION_BLOCKS_QUERY,
+  EXECUTE_TRANSACTION_MUTATION,
+  TRANSACTION_FIELDS_FRAGMENT,
+  GET_CHECKPOINT_BY_SEQUENCE_QUERY,
+} from "../../graphql/queries";
 
 /**
  * Handler for transaction-related GraphQL operations.
@@ -34,11 +41,27 @@ export class GraphQLTransactionHandler {
         variables: { digest: params.digest },
       });
 
-      const tx = result.data?.transaction;
-      if (result.errors || !tx) return null;
-      return formatGraphQLTransaction(tx, params.options);
-    } catch {
-      return null;
+      if (result.errors) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const errorMessages = result.errors.map((e: any) => e.message).join(", ");
+        throw new Error(`GraphQL errors: ${errorMessages}`);
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const tx = (result.data as any)?.transaction;
+      if (!tx) {
+        // GraphQL transaction not found - return null to match base client behavior
+        return null;
+      }
+      
+      // Use options from params (defaults handled in formatGraphQLTransaction)
+      return formatGraphQLTransaction(tx, params.options ?? {});
+    } catch (error) {
+      // Log error for debugging
+      if (error instanceof Error) {
+        console.error(`getTransactionBlock error: ${error.message}`);
+      }
+      throw error;
     }
   }
 
@@ -214,5 +237,86 @@ export class GraphQLTransactionHandler {
     if (filter.TransactionKind) gqlFilter.kind = filter.TransactionKind;
 
     return Object.keys(gqlFilter).length ? gqlFilter : undefined;
+  }
+
+  /**
+   * Returns information about a given checkpoint.
+   */
+  async getCheckpoint(params: GetCheckpointParams): Promise<Checkpoint> {
+    try {
+      // Parse checkpoint ID - can be sequence number or digest
+      // Beta schema only supports sequenceNumber directly
+      // For digest, we need to first find the sequence number or use gRPC
+      const isDigest = params.id.includes("0x");
+      
+      if (isDigest) {
+        // Beta schema doesn't support querying by digest directly
+        // We'd need to use a different approach or fallback to gRPC
+        // For now, throw an error indicating digest lookup is not supported in GraphQL Beta
+        throw new Error(`GraphQL Beta schema does not support checkpoint lookup by digest. Use sequence number or use gRPC transport.`);
+      }
+
+      // Use Beta schema format (direct sequenceNumber parameter)
+      const sequenceNumber = Number(params.id);
+      const result = await this.client.query({
+        query: GET_CHECKPOINT_BY_SEQUENCE_QUERY,
+        variables: { sequenceNumber },
+      });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const checkpoint = (result.data as any)?.checkpoint;
+
+      if (result?.errors) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const errorMessages = result.errors.map((e: any) => e.message || JSON.stringify(e)).join(", ");
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const errorDetails = result.errors.map((e: any) => ({ message: e.message, path: e.path, locations: e.locations }));
+        throw new Error(`GraphQL errors: ${errorMessages}. Details: ${JSON.stringify(errorDetails)}`);
+      }
+      if (!checkpoint) {
+        throw new Error(`Checkpoint ${params.id} not found`);
+      }
+
+      // Convert GraphQL checkpoint to SuiClient Checkpoint format
+      // timestamp is DateTime (ISO string) in GraphQL, convert to timestampMs (milliseconds string)
+      let timestampMs = "0";
+      if (checkpoint.timestamp) {
+        // DateTime is ISO 8601 string (e.g., "2024-01-01T00:00:00Z")
+        // Convert to milliseconds since Unix epoch
+        const date = new Date(checkpoint.timestamp);
+        if (!isNaN(date.getTime())) {
+          timestampMs = date.getTime().toString();
+        }
+      }
+
+      return {
+        epoch: checkpoint.epoch?.epochId?.toString() ?? "0",
+        sequenceNumber: checkpoint.sequenceNumber?.toString() ?? "0",
+        digest: checkpoint.digest ?? "",
+        networkTotalTransactions: checkpoint.networkTotalTransactions?.toString() ?? "0",
+        previousDigest: checkpoint.previousCheckpointDigest ?? null,
+        epochRollingGasCostSummary: checkpoint.rollingGasSummary
+          ? {
+              computationCost: checkpoint.rollingGasSummary.computationCost?.toString() ?? "0",
+              storageCost: checkpoint.rollingGasSummary.storageCost?.toString() ?? "0",
+              storageRebate: checkpoint.rollingGasSummary.storageRebate?.toString() ?? "0",
+              nonRefundableStorageFee: checkpoint.rollingGasSummary.nonRefundableStorageFee?.toString() ?? "0",
+            }
+          : {
+              computationCost: "0",
+              storageCost: "0",
+              storageRebate: "0",
+              nonRefundableStorageFee: "0",
+            },
+        timestampMs: timestampMs,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        transactions: (checkpoint.transactions?.nodes ?? []).map((tx: any) => tx.digest ?? "") as string[],
+        // checkpointCommitments is not available in GraphQL Beta schema
+        checkpointCommitments: [],
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        validatorSignature: checkpoint.validatorSignatures?.signature ?? "",
+      };
+    } catch (error) {
+      throw error instanceof Error ? error : new Error(`Failed to get checkpoint: ${String(error)}`);
+    }
   }
 }

@@ -11,6 +11,9 @@ import type {
   DynamicFieldPage,
   SuiTransactionBlockResponse,
   PaginatedTransactionResponse,
+  PaginatedCoins,
+  CoinMetadata,
+  Checkpoint,
 } from "@mysten/sui/client";
 import {
   Transport,
@@ -21,6 +24,8 @@ import {
   MultiGetTransactionBlocksParams,
   QueryTransactionBlocksParams,
   ExecuteTransactionBlockTransportParams,
+  GetCoinsParams,
+  GetCheckpointParams,
 } from "./Transport";
 import { BalanceResponse } from "../types";
 import { HEALTH_CHECK_QUERY } from "./graphql/queries";
@@ -101,5 +106,21 @@ export class GraphQLTransport extends Transport {
 
   async executeTransactionBlock(params: ExecuteTransactionBlockTransportParams): Promise<SuiTransactionBlockResponse> {
     return this.transactionHandler.executeTransactionBlock(params);
+  }
+
+  async getReferenceGasPrice(): Promise<bigint> {
+    return this.balanceHandler.getReferenceGasPrice();
+  }
+
+  async getCoins(params: GetCoinsParams): Promise<PaginatedCoins> {
+    return this.balanceHandler.getCoins(params.owner, params.coinType, params.cursor, params.limit);
+  }
+
+  async getCoinMetadata(coinType: string): Promise<CoinMetadata | null> {
+    return this.balanceHandler.getCoinMetadata(coinType);
+  }
+
+  async getCheckpoint(params: GetCheckpointParams): Promise<Checkpoint> {
+    return this.transactionHandler.getCheckpoint(params);
   }
 }

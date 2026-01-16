@@ -138,14 +138,19 @@ The following table shows the default transport preferences for each method:
 | Method                      | Default Priority | Reasoning                                     |
 | --------------------------- | ---------------- | --------------------------------------------- |
 | `getBalance`                | `GRPC_FIRST`     | Simple read operation, gRPC is faster         |
+| `getAllBalances`            | `GRPC_FIRST`     | Simple read operation, gRPC is faster         |
+| `getReferenceGasPrice`      | `GRPC_FIRST`     | Simple read operation, gRPC is faster         |
+| `getCoinMetadata`           | `GRPC_FIRST`     | Simple read operation, gRPC is faster         |
 | `getObject`                 | `GRPC_FIRST`     | Fast object retrieval, supports `showContent` |
 | `multiGetObjects`           | `GRPC_FIRST`     | Batch operation optimized for gRPC            |
 | `getOwnedObjects`           | `GRAPHQL_FIRST`  | Better pagination support in GraphQL          |
+| `getCoins`                  | `GRAPHQL_FIRST`  | Better pagination support in GraphQL          |
 | `getDynamicFields`          | `GRAPHQL_FIRST`  | Pagination and complex queries                |
 | `getDynamicFieldObject`     | `GRPC_FIRST`     | Simple lookup operation                       |
 | `getTransactionBlock`       | `GRAPHQL_FIRST`  | Rich data retrieval (effects, events, etc.)   |
 | `multiGetTransactionBlocks` | `GRAPHQL_FIRST`  | Complex batch queries                         |
 | `queryTransactionBlocks`    | `GRAPHQL_FIRST`  | Complex filtering and querying                |
+| `getCheckpoint`             | `GRPC_FIRST`     | Simple read operation, gRPC is faster         |
 | `executeTransactionBlock`   | `GRPC_ONLY`      | Write operations prefer gRPC                  |
 
 ## API Reference
@@ -168,6 +173,55 @@ const balance = await client.getBalance({
 console.log(balance.totalBalance); // "74035400000" (in MIST)
 console.log(balance.coinObjectCount); // 3
 console.log(balance.coinType); // "0x2::sui::SUI"
+```
+
+#### `getAllBalances(input: GetAllBalancesParams): Promise<CoinBalance[]>`
+
+Get all coin balances for an address (all coin types).
+
+```typescript
+const balances = await client.getAllBalances({
+  owner: "0x123...",
+  signal: abortSignal, // Optional AbortSignal
+});
+
+balances.forEach((balance) => {
+  console.log(`Coin Type: ${balance.coinType}`);
+  console.log(`Balance: ${balance.totalBalance} MIST`);
+  console.log(`Coin Count: ${balance.coinObjectCount}`);
+});
+```
+
+#### `getCoins(input: GetCoinsParams): Promise<PaginatedCoins>`
+
+Get all Coin objects owned by an address with pagination.
+
+```typescript
+// Basic usage
+const result = await client.getCoins({
+  owner: "0x123...",
+  coinType: "0x2::sui::SUI", // Optional, filters by coin type
+  limit: 10,
+});
+
+console.log(`Found ${result.data.length} coins`);
+console.log(`Has more: ${result.hasNextPage}`);
+
+// Access coin data
+result.data.forEach((coin) => {
+  console.log(`Coin ID: ${coin.coinObjectId}`);
+  console.log(`Balance: ${coin.balance} MIST`);
+  console.log(`Coin Type: ${coin.coinType}`);
+});
+
+// Pagination
+if (result.hasNextPage && result.nextCursor) {
+  const nextPage = await client.getCoins({
+    owner: "0x123...",
+    cursor: result.nextCursor,
+    limit: 10,
+  });
+}
 ```
 
 #### `getObject(input: GetObjectParams): Promise<SuiObjectResponse>`
@@ -349,6 +403,28 @@ if (result.hasNextPage && result.nextCursor) {
 }
 ```
 
+#### `getCheckpoint(input: GetCheckpointParams): Promise<Checkpoint>`
+
+Get checkpoint information by sequence number or digest.
+
+```typescript
+// Get checkpoint by sequence number
+const checkpoint = await client.getCheckpoint({
+  id: "12345", // Sequence number as string
+});
+
+console.log(`Sequence Number: ${checkpoint.sequenceNumber}`);
+console.log(`Epoch: ${checkpoint.epoch}`);
+console.log(`Digest: ${checkpoint.digest}`);
+console.log(`Timestamp: ${checkpoint.timestampMs}`);
+console.log(`Network Total Transactions: ${checkpoint.networkTotalTransactions}`);
+
+// Get checkpoint by digest
+const checkpointByDigest = await client.getCheckpoint({
+  id: "0x123...", // Digest
+});
+```
+
 #### `getCoinMetadata(input: GetCoinMetadataParams): Promise<CoinMetadata | null>`
 
 Fetches CoinMetadata for a given coin type.
@@ -428,15 +504,32 @@ console.log(`gRPC: ${endpoints.grpc}`);
 
 ### Inherited Methods
 
-Since `SuiMultiClient` extends `SuiClient`, all methods from the base class are available:
+Since `SuiMultiClient` extends `SuiClient`, all methods from the base class are available. The following methods are **overridden** in `SuiMultiClient` to support dual-transport routing:
 
-- `getCoins(params)` - Get coins owned by an address
-- `getAllCoins(params)` - Get all coins owned by an address
-- `getAllBalances(params)` - Get all coin balances for an address
-- `getCoinMetadata(params)` - Get coin metadata
+**Overridden Methods (with dual-transport support):**
+
+- `getBalance(params)` - ✅ Documented above
+- `getAllBalances(params)` - ✅ Documented above
+- `getCoins(params)` - ✅ Documented above
+- `getCoinMetadata(params)` - ✅ Documented above
+- `getReferenceGasPrice(params)` - ✅ Documented above
+- `getObject(params)` - ✅ Documented above
+- `multiGetObjects(params)` - ✅ Documented above
+- `getOwnedObjects(params)` - ✅ Documented above
+- `getDynamicFields(params)` - ✅ Documented above
+- `getDynamicFieldObject(params)` - ✅ Documented above
+- `getTransactionBlock(params)` - ✅ Documented above
+- `multiGetTransactionBlocks(params)` - ✅ Documented above
+- `queryTransactionBlocks(params)` - ✅ Documented above
+- `executeTransactionBlock(params)` - ✅ Documented above
+- `getCheckpoint(params)` - ✅ Documented above
+
+**Other Inherited Methods (use parent SuiClient's GraphQL transport):**
+
+- `getAllCoins(params)` - Get all coins owned by an address (with pagination)
 - `getTotalSupply(params)` - Get total supply of a coin
-- `getCheckpoint(params)` - Get checkpoint information
-- `getCheckpoints(params)` - List checkpoints
+- `getCheckpoints(params)` - List checkpoints with pagination
+- `getLatestCheckpointSequenceNumber()` - Get the latest checkpoint sequence number
 - `queryEvents(params)` - Query events
 - `getCurrentEpoch()` - Get current epoch info
 - `getEpochs(params)` - List epochs
@@ -445,7 +538,7 @@ Since `SuiMultiClient` extends `SuiClient`, all methods from the base class are 
 - `signAndExecuteTransaction(params)` - Sign and execute transaction
 - And many more...
 
-> **Note**: Inherited methods use the parent `SuiClient`'s GraphQL transport by default.
+> **Note**: Inherited methods that are not overridden use the parent `SuiClient`'s GraphQL transport by default.
 
 ## Type Exports
 
@@ -461,9 +554,16 @@ import type {
 
   // SDK types (re-exported)
   CoinBalance,
+  PaginatedCoins,
+  CoinMetadata,
+  Checkpoint,
   SuiObjectResponse,
   SuiObjectDataOptions,
   GetBalanceParams,
+  GetAllBalancesParams,
+  GetCoinsParams,
+  GetCoinMetadataParams,
+  GetCheckpointParams,
   GetObjectParams,
   MultiGetObjectsParams,
   GetOwnedObjectsParams,
@@ -477,6 +577,7 @@ import type {
   SuiTransactionBlockResponse,
   PaginatedTransactionResponse,
   ExecuteTransactionBlockParams,
+  GetReferenceGasPriceParams,
   // ... and all other SuiClient types
 } from "sui-multi-client";
 ```
@@ -562,10 +663,11 @@ try {
 
 See the [`examples/`](./examples/) directory for more complete examples:
 
-- [`get-balance.ts`](./examples/get-balance.ts) - Balance fetching examples
+- [`get-balance.ts`](./examples/get-balance.ts) - Balance and coin operations (`getBalance`, `getAllBalances`, `getCoins`, `getCoinMetadata`, `getReferenceGasPrice`)
 - [`get-object.ts`](./examples/get-object.ts) - Object retrieval examples
 - [`get-transactions.ts`](./examples/get-transactions.ts) - Transaction querying
 - [`get-dynamic-fields.ts`](./examples/get-dynamic-fields.ts) - Dynamic fields
+- [`get-checkpoint.ts`](./examples/get-checkpoint.ts) - Checkpoint operations
 - [`execute-transaction.ts`](./examples/execute-transaction.ts) - Transaction execution
 
 ## How It Works

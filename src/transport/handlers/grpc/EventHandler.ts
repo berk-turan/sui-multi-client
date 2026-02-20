@@ -49,7 +49,7 @@ export class GrpcEventHandler {
         let events = txResponse.events || [];
         
         // Ensure all events have timestampMs from transaction if missing
-        events = events.map((ev: any) => {
+        events = events.map((ev: SuiEvent) => {
           if (!ev.timestampMs && txTimestampMs) {
             return { ...ev, timestampMs: txTimestampMs };
           }

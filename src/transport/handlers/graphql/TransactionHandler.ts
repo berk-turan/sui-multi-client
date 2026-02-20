@@ -7,7 +7,7 @@
 
 import { SuiGraphQLClient } from "@mysten/sui/graphql";
 import { parse } from "graphql/language/parser";
-import type { SuiTransactionBlockResponse, PaginatedTransactionResponse, Checkpoint } from "@mysten/sui/client";
+import type { SuiTransactionBlockResponse, PaginatedTransactionResponse, Checkpoint, TransactionFilter } from "@mysten/sui/client";
 import {
   GetTransactionBlockParams,
   MultiGetTransactionBlocksParams,
@@ -45,10 +45,10 @@ export class GraphQLTransactionHandler {
 
       // Filter out non-critical errors (like JSON layout calculation failures for events)
       // These errors don't prevent us from getting the transaction data
-      const criticalErrors = result.errors?.filter((e: any) => {
+      type GraphQLErrorLike = { message?: string; path?: unknown[] };
+      const criticalErrors = result.errors?.filter((e: GraphQLErrorLike) => {
         // Ignore errors related to event JSON layout calculation
         if (e.path && Array.isArray(e.path)) {
-          // If error path includes 'events' or 'contents', it's likely a JSON layout error
           const pathStr = e.path.join(".");
           if (pathStr.includes("events") || pathStr.includes("contents") || pathStr.includes("json")) {
             return false; // Not critical
@@ -58,13 +58,12 @@ export class GraphQLTransactionHandler {
       });
 
       if (criticalErrors && criticalErrors.length > 0) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const errorMessages = criticalErrors.map((e: any) => e.message).join(", ");
+        const errorMessages = criticalErrors.map((e: GraphQLErrorLike) => e.message ?? "").join(", ");
         throw new Error(`GraphQL errors: ${errorMessages}`);
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const tx = (result.data as any)?.transaction;
+      const data = result.data as { transaction?: unknown } | null | undefined;
+      const tx = data?.transaction;
       if (!tx) {
         // GraphQL transaction not found - return null to match base client behavior
         return null;
@@ -102,17 +101,17 @@ export class GraphQLTransactionHandler {
       });
 
       if (result.errors || !result.data) {
-        return params.digests.map(() => ({ digest: "" }));
+        return params.digests.map((digest) => ({ digest }));
       }
 
       // Extract transactions from aliased results (tx0, tx1, tx2, ...)
+      const data = result.data as Record<string, unknown>;
       return params.digests.map((digest, i) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const tx = (result.data as any)[`tx${i}`];
+        const tx = data[`tx${i}`];
         return tx ? formatGraphQLTransaction(tx, params.options) : { digest };
       });
     } catch {
-      return params.digests.map(() => ({ digest: "" }));
+      return params.digests.map((digest) => ({ digest }));
     }
   }
 
@@ -132,16 +131,14 @@ export class GraphQLTransactionHandler {
         },
       });
 
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const txBlocks = result.data?.transactions as any;
+      const txBlocks = result.data?.transactions as { nodes?: unknown[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } } | null | undefined;
       if (result.errors || !txBlocks) {
         return { data: [], hasNextPage: false, nextCursor: null };
       }
 
       const data: SuiTransactionBlockResponse[] = (txBlocks.nodes || [])
         .filter(Boolean)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        .map((tx: any) => formatGraphQLTransaction(tx, params.options));
+        .map((tx) => formatGraphQLTransaction(tx, params.options));
 
       return {
         data,
@@ -233,25 +230,27 @@ export class GraphQLTransactionHandler {
   /**
    * Maps SDK TransactionFilter to GraphQL TransactionBlockFilter.
    */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  private mapTransactionFilter(filter?: any): Record<string, unknown> | undefined {
-    if (!filter) return undefined;
+  private mapTransactionFilter(filter?: TransactionFilter): Record<string, unknown> | undefined {
+    if (!filter || typeof filter !== "object") return undefined;
 
     const gqlFilter: Record<string, unknown> = {};
+    const f = filter as Record<string, unknown>;
 
-    if (filter.Checkpoint) gqlFilter.atCheckpoint = Number(filter.Checkpoint);
-    if (filter.MoveFunction) {
-      gqlFilter.function = `${filter.MoveFunction.package}::${filter.MoveFunction.module || "*"}::${filter.MoveFunction.function || "*"}`;
+    if (f.Checkpoint) gqlFilter.atCheckpoint = Number(f.Checkpoint);
+    if (f.MoveFunction) {
+      const mf = f.MoveFunction as Record<string, unknown>;
+      gqlFilter.function = `${mf.package}::${mf.module || "*"}::${mf.function || "*"}`;
     }
-    if (filter.InputObject) gqlFilter.inputObject = filter.InputObject;
-    if (filter.ChangedObject) gqlFilter.changedObject = filter.ChangedObject;
-    if (filter.FromAddress) gqlFilter.signAddress = filter.FromAddress;
-    if (filter.ToAddress) gqlFilter.recvAddress = filter.ToAddress;
-    if (filter.FromAndToAddress) {
-      gqlFilter.signAddress = filter.FromAndToAddress.from;
-      gqlFilter.recvAddress = filter.FromAndToAddress.to;
+    if (f.InputObject) gqlFilter.inputObject = f.InputObject;
+    if (f.ChangedObject) gqlFilter.changedObject = f.ChangedObject;
+    if (f.FromAddress) gqlFilter.signAddress = f.FromAddress;
+    if (f.ToAddress) gqlFilter.recvAddress = f.ToAddress;
+    if (f.FromAndToAddress) {
+      const fa = f.FromAndToAddress as Record<string, unknown>;
+      gqlFilter.signAddress = fa.from;
+      gqlFilter.recvAddress = fa.to;
     }
-    if (filter.TransactionKind) gqlFilter.kind = filter.TransactionKind;
+    if (f.TransactionKind) gqlFilter.kind = f.TransactionKind;
 
     return Object.keys(gqlFilter).length ? gqlFilter : undefined;
   }
@@ -279,14 +278,29 @@ export class GraphQLTransactionHandler {
         query: GET_CHECKPOINT_BY_SEQUENCE_QUERY,
         variables: { sequenceNumber },
       });
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const checkpoint = (result.data as any)?.checkpoint;
+      interface GraphQLCheckpoint {
+        epoch?: { epochId?: unknown };
+        sequenceNumber?: unknown;
+        digest?: string;
+        networkTotalTransactions?: unknown;
+        previousCheckpointDigest?: string | null;
+        rollingGasSummary?: {
+          computationCost?: unknown;
+          storageCost?: unknown;
+          storageRebate?: unknown;
+          nonRefundableStorageFee?: unknown;
+        };
+        timestamp?: string;
+        transactions?: { nodes?: { digest?: string }[] };
+        validatorSignatures?: unknown;
+      }
+      const data = result.data as { checkpoint?: GraphQLCheckpoint } | null | undefined;
+      const checkpoint = data?.checkpoint;
 
       if (result?.errors) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const errorMessages = result.errors.map((e: any) => e.message || JSON.stringify(e)).join(", ");
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const errorDetails = result.errors.map((e: any) => ({ message: e.message, path: e.path, locations: e.locations }));
+        type GraphQLErrorLike = { message?: string; path?: unknown[]; locations?: unknown[] };
+        const errorMessages = result.errors.map((e: GraphQLErrorLike) => e.message ?? JSON.stringify(e)).join(", ");
+        const errorDetails = result.errors.map((e: GraphQLErrorLike) => ({ message: e.message, path: e.path, locations: e.locations }));
         throw new Error(`GraphQL errors: ${errorMessages}. Details: ${JSON.stringify(errorDetails)}`);
       }
       if (!checkpoint) {
@@ -326,11 +340,11 @@ export class GraphQLTransactionHandler {
             },
         timestampMs: timestampMs,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        transactions: (checkpoint.transactions?.nodes ?? []).map((tx: any) => tx.digest ?? "") as string[],
+        transactions: (checkpoint.transactions?.nodes ?? []).map((tx) => (tx as { digest?: string }).digest ?? ""),
         // checkpointCommitments is not available in GraphQL Beta schema
         checkpointCommitments: [],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        validatorSignature: checkpoint.validatorSignatures?.signature ?? "",
+        validatorSignature: (checkpoint.validatorSignatures as { signature?: string } | undefined)?.signature ?? "",
       };
     } catch (error) {
       throw error instanceof Error ? error : new Error(`Failed to get checkpoint: ${String(error)}`);

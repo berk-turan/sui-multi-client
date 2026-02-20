@@ -6,7 +6,7 @@
  */
 
 import { SuiGrpcClient } from "@mysten/sui/grpc";
-import type { SuiTransactionBlockResponse, PaginatedTransactionResponse } from "@mysten/sui/client";
+import type { SuiTransactionBlockResponse, PaginatedTransactionResponse, TransactionEffects } from "@mysten/sui/client";
 import { GetTransactionBlockParams, MultiGetTransactionBlocksParams, QueryTransactionBlocksParams, ExecuteTransactionBlockTransportParams } from "../../Transport";
 import { formatGrpcTransaction } from "../../../utils";
 
@@ -48,15 +48,15 @@ export class GrpcTransactionHandler {
         readMask: { paths: this.buildTransactionReadMask(params.options) },
       });
 
-      return response.transactions.map((tx) => {
+      return response.transactions.map((tx, i) => {
         const r = tx.result;
         if (r.oneofKind !== "transaction" || !r.transaction) {
-          return { digest: "" };
+          return { digest: params.digests[i] ?? "" };
         }
         return formatGrpcTransaction(r.transaction, params.options);
       });
     } catch {
-      return params.digests.map(() => ({ digest: "" }));
+      return params.digests.map((digest) => ({ digest }));
     }
   }
 
@@ -76,17 +76,6 @@ export class GrpcTransactionHandler {
    */
   async executeTransactionBlock(params: ExecuteTransactionBlockTransportParams): Promise<SuiTransactionBlockResponse> {
     try {
-      // Debug: Log the types we receive
-
-      console.log("[gRPC] executeTransactionBlock params:", {
-        transactionBlockType: typeof params.transactionBlock,
-        transactionBlockIsArray: Array.isArray(params.transactionBlock),
-        transactionBlockIsUint8Array: params.transactionBlock instanceof Uint8Array,
-        signatureType: typeof params.signature,
-        signatureIsArray: Array.isArray(params.signature),
-        signatureValue: params.signature,
-      });
-
       // Convert transaction block to Uint8Array
       let txBytes: Uint8Array;
       if (typeof params.transactionBlock === "string") {
@@ -113,13 +102,17 @@ export class GrpcTransactionHandler {
       } else if (Array.isArray(params.transactionBlock)) {
         // Array - convert to Uint8Array
         txBytes = new Uint8Array(params.transactionBlock);
-      } else if (params.transactionBlock && typeof (params.transactionBlock as any).byteLength === "number") {
+      } else if (
+        params.transactionBlock &&
+        typeof (params.transactionBlock as ArrayBuffer).byteLength === "number"
+      ) {
         // ArrayBuffer or ArrayBufferView - convert to Uint8Array
         txBytes = new Uint8Array(params.transactionBlock as ArrayBuffer);
       } else {
         // Try to convert object to Uint8Array (might be a Buffer or similar)
         try {
-          txBytes = new Uint8Array(Buffer.from(params.transactionBlock as any));
+          const val = params.transactionBlock as ArrayBuffer | ArrayLike<number>;
+          txBytes = new Uint8Array(val as ArrayBuffer);
         } catch (e) {
           throw new Error(
             `Invalid transactionBlock type: expected string, Uint8Array, Array, or Buffer-like object, got ${typeof params.transactionBlock}. Value: ${JSON.stringify(
@@ -130,34 +123,17 @@ export class GrpcTransactionHandler {
       }
 
       // Convert signature(s) to base64 strings, then back to Uint8Array for gRPC
-      const convertSignature = (sig: any): string => {
-        // Debug: Log signature type
-        console.log("[gRPC] convertSignature input:", {
-          type: typeof sig,
-          isString: typeof sig === "string",
-          isUint8Array: sig instanceof Uint8Array,
-          isArray: Array.isArray(sig),
-          isArrayBuffer: sig instanceof ArrayBuffer,
-          hasSignature: sig?.signature !== undefined,
-          hasBytes: sig?.bytes !== undefined,
-          value: sig,
-        });
-
+      const convertSignature = (sig: unknown): string => {
         // Handle nested signature objects (e.g., { signature: string } or { bytes: Uint8Array })
+        const sigObj = sig as Record<string, unknown>;
         if (sig && typeof sig === "object" && !Array.isArray(sig) && !(sig instanceof Uint8Array) && !(sig instanceof ArrayBuffer)) {
           // Check if it's a signature object with nested data
-          if (sig.signature && typeof sig.signature === "string") {
-            return sig.signature; // Already base64 string
-          } else if (sig.bytes) {
-            // Extract bytes from object
-            return convertSignature(sig.bytes);
-          } else if (sig.value) {
-            // Extract value from object
-            return convertSignature(sig.value);
-          } else if (sig.bcs) {
-            // Extract bcs from object
-            return convertSignature(sig.bcs);
+          if (sigObj.signature && typeof sigObj.signature === "string") {
+            return sigObj.signature as string;
           }
+          if (sigObj.bytes) return convertSignature(sigObj.bytes);
+          if (sigObj.value) return convertSignature(sigObj.value);
+          if (sigObj.bcs) return convertSignature(sigObj.bcs);
         }
 
         if (typeof sig === "string") {
@@ -168,50 +144,39 @@ export class GrpcTransactionHandler {
           return Buffer.from(sig).toString("base64");
         } else if (sig instanceof ArrayBuffer) {
           return Buffer.from(sig).toString("base64");
-        } else {
-          // Last resort: try to extract any string/number array from object
-          // This handles cases where signature might be wrapped in an object
-          const sigAny = sig as any;
-          if (sigAny && typeof sigAny === "object") {
-            // Try to find a string property
-            for (const key of ["signature", "sig", "value", "data", "bytes", "bcs"]) {
-              if (sigAny[key] && typeof sigAny[key] === "string") {
-                return sigAny[key];
-              }
-            }
-            // Try to find a Uint8Array/Array property
-            for (const key of ["signature", "sig", "value", "data", "bytes", "bcs"]) {
-              if (sigAny[key] && (sigAny[key] instanceof Uint8Array || Array.isArray(sigAny[key]))) {
-                return convertSignature(sigAny[key]);
-              }
+        }
+        // Last resort: try to extract string/bytes from object
+        if (sigObj && typeof sigObj === "object") {
+          const keys = ["signature", "sig", "value", "data", "bytes", "bcs"];
+          for (const key of keys) {
+            const val = sigObj[key];
+            if (val && typeof val === "string") return val;
+          }
+          for (const key of keys) {
+            const val = sigObj[key];
+            if (val && (val instanceof Uint8Array || Array.isArray(val))) {
+              return convertSignature(val);
             }
           }
+        }
 
-          // Try to convert object to Buffer (might be a Buffer or similar)
-          try {
-            return Buffer.from(sig as any).toString("base64");
-          } catch (e) {
-            const errorMsg = e instanceof Error ? e.message : String(e);
-            throw new Error(
-              `Invalid signature type: expected string, Uint8Array, Array, or Buffer-like object, got ${typeof sig}. Error: ${errorMsg}. Value: ${JSON.stringify(
-                sig,
-                null,
-                2
-              ).substring(0, 200)}`
-            );
-          }
+        // Try to convert object to Buffer (might be a Buffer or similar)
+        try {
+          const val = sig as ArrayBuffer | ArrayLike<number>;
+          return Buffer.from(val as ArrayBuffer).toString("base64");
+        } catch (e) {
+          const errorMsg = e instanceof Error ? e.message : String(e);
+          throw new Error(
+            `Invalid signature type: expected string, Uint8Array, Array, or Buffer-like object, got ${typeof sig}. Error: ${errorMsg}. Value: ${JSON.stringify(
+              sig,
+              null,
+              2
+            ).substring(0, 200)}`
+          );
         }
       };
 
       const signatureStrings = Array.isArray(params.signature) ? params.signature.map(convertSignature) : [convertSignature(params.signature)];
-
-      console.log("[gRPC] About to execute transaction:", {
-        txBytesType: typeof txBytes,
-        txBytesIsUint8Array: txBytes instanceof Uint8Array,
-        txBytesLength: txBytes?.length,
-        signatureStringsCount: signatureStrings.length,
-        signatureStringsTypes: signatureStrings.map((s) => typeof s),
-      });
 
       // Execute transaction without readMask (following example implementation pattern)
       // The response will include all transaction data by default
@@ -221,28 +186,17 @@ export class GrpcTransactionHandler {
             value: txBytes,
           },
         },
-        signatures: signatureStrings.map((sig, index) => {
-          // sig is already a base64 string from convertSignature
-          // Use browser-compatible base64 decoding
-          console.log(`[gRPC] Processing signature ${index}:`, {
-            type: typeof sig,
-            isString: typeof sig === "string",
-            value: typeof sig === "string" ? sig.substring(0, 50) + "..." : sig,
-          });
-
+        signatures: signatureStrings.map((sig) => {
           let sigBytes: Uint8Array;
           try {
-            // Use atob for browser-compatible base64 decoding (always available in browser)
             const binaryString = atob(sig);
             const bytes = new Uint8Array(binaryString.length);
             for (let i = 0; i < binaryString.length; i++) {
               bytes[i] = binaryString.charCodeAt(i);
             }
             sigBytes = bytes;
-            console.log(`[gRPC] Signature ${index} decoded successfully, length:`, sigBytes.length);
           } catch (e) {
             const errorMsg = e instanceof Error ? e.message : String(e);
-            console.error(`[gRPC] Failed to decode signature ${index}:`, e);
             throw new Error(`Failed to decode signature from base64: ${errorMsg}. Signature: ${typeof sig === "string" ? sig.substring(0, 50) : JSON.stringify(sig)}...`);
           }
 
@@ -258,21 +212,28 @@ export class GrpcTransactionHandler {
       });
 
       // Extract digest and transaction from response (gRPC response structure)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const transaction = response.transaction as any;
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const execResponse = response as any;
-
-      // Try to find effects in various locations
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const effects = transaction?.effects || (execResponse as any).effects || (response as any).effects;
-
-      // Try to find effects BCS data (for useSignAndExecuteTransaction compatibility)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const effectsBcs = transaction?.effects?.bcs || (execResponse as any).effectsBcs || (response as any).effectsBcs || transaction?.effectsBcs;
+      interface GrpcExecResponse {
+        transaction?: { effects?: unknown; digest?: string };
+        digest?: string;
+        effects?: unknown;
+        effectsBcs?: unknown;
+        transactionDigest?: string;
+      }
+      const execResponse = response as GrpcExecResponse;
+      const transaction = execResponse.transaction as (GrpcExecResponse["transaction"] & { effects?: { bcs?: unknown; transactionDigest?: string } }) | undefined;
+      const effects = transaction?.effects ?? execResponse.effects;
+      const effectsBcs =
+        (transaction?.effects as { bcs?: unknown } | undefined)?.bcs ??
+        (execResponse as { effectsBcs?: unknown }).effectsBcs ??
+        (transaction as { effectsBcs?: unknown } | undefined)?.effectsBcs;
 
       // Extract digest from various possible locations
-      const digest = execResponse.digest || transaction?.effects?.transactionDigest || transaction?.digest || execResponse.transactionDigest || effects?.transactionDigest;
+      const effectsObj = effects as { transactionDigest?: string } | undefined;
+      const digest =
+        execResponse.digest ??
+        effectsObj?.transactionDigest ??
+        transaction?.digest ??
+        execResponse.transactionDigest;
 
       if (!transaction && !digest) {
         throw new Error("Transaction execution failed: no transaction or digest in response");
@@ -295,24 +256,23 @@ export class GrpcTransactionHandler {
         }
         // Add BCS effects if available (for useSignAndExecuteTransaction)
         if (effectsBcs && transaction.effects) {
+          const txEffects = transaction.effects as { bcs?: string };
           if (typeof effectsBcs === "string") {
-            transaction.effects.bcs = effectsBcs;
+            txEffects.bcs = effectsBcs;
           } else if (effectsBcs instanceof Uint8Array || Array.isArray(effectsBcs)) {
-            // Convert to base64 safely
             try {
+              const bytes = effectsBcs instanceof Uint8Array ? effectsBcs : new Uint8Array(effectsBcs);
               if (typeof Buffer !== "undefined" && Buffer.from) {
-                transaction.effects.bcs = Buffer.from(effectsBcs).toString("base64");
+                txEffects.bcs = Buffer.from(bytes).toString("base64");
               } else {
-                // Browser fallback
-                const bytes = effectsBcs instanceof Uint8Array ? effectsBcs : new Uint8Array(effectsBcs);
                 let binary = "";
                 for (let i = 0; i < bytes.length; i++) {
                   binary += String.fromCharCode(bytes[i]);
                 }
-                transaction.effects.bcs = btoa(binary);
+                txEffects.bcs = btoa(binary);
               }
-            } catch (e) {
-              console.warn("[gRPC] Failed to convert effectsBcs to base64:", e);
+            } catch {
+              // Ignore conversion failure
             }
           }
           // Skip if effectsBcs is an object (not convertible)
@@ -321,32 +281,23 @@ export class GrpcTransactionHandler {
 
       const formattedResponse = formatGrpcTransaction(transaction, params.options);
 
-      // CRITICAL: useSignAndExecuteTransaction hook expects effects in a specific format
-      // It looks for either rawEffects (number[]) or effects.bcs (string)
-      // We need to ensure our response matches this expectation
-      console.log("[gRPC] Formatted response before effects fix:", {
-        digest: formattedResponse.digest,
-        hasEffects: !!formattedResponse.effects,
-        effectsStatus: formattedResponse.effects?.status,
-        effectsBcs: (formattedResponse.effects as any)?.bcs ? "present" : "missing",
-      });
-
       // If effects exist but don't have bcs, we need to add it or the hook will fail
-      // The hook specifically checks for effects.bcs or rawEffects
-      if (formattedResponse.effects && !(formattedResponse.effects as any).bcs) {
+      const effectsWithBcs = formattedResponse.effects as TransactionEffects & { bcs?: string };
+      if (formattedResponse.effects && !effectsWithBcs.bcs) {
         // Try to get BCS from the original response
-        const rawEffectsBcs = transaction?.effects?.bcs || effects?.bcs || effectsBcs;
+        const txEff = transaction?.effects as { bcs?: unknown } | undefined;
+        const eff = effects as { bcs?: unknown } | undefined;
+        const rawEffectsBcs = txEff?.bcs ?? eff?.bcs ?? effectsBcs;
         if (rawEffectsBcs) {
           if (typeof rawEffectsBcs === "string") {
-            (formattedResponse.effects as any).bcs = rawEffectsBcs;
+            effectsWithBcs.bcs = rawEffectsBcs;
           } else if (rawEffectsBcs instanceof Uint8Array || Array.isArray(rawEffectsBcs)) {
-            // Convert to base64
             const bytes = rawEffectsBcs instanceof Uint8Array ? rawEffectsBcs : new Uint8Array(rawEffectsBcs);
             let binary = "";
             for (let i = 0; i < bytes.length; i++) {
               binary += String.fromCharCode(bytes[i]);
             }
-            (formattedResponse.effects as any).bcs = btoa(binary);
+            effectsWithBcs.bcs = btoa(binary);
           }
         }
       }
@@ -381,11 +332,9 @@ export class GrpcTransactionHandler {
           // Always use full transaction effects if available (more reliable and properly formatted)
           if (fullTx.effects) {
             formattedResponse.effects = fullTx.effects;
-            // Ensure effects.bcs is present for useSignAndExecuteTransaction hook
-            if (!(fullTx.effects as any).bcs && effectsBcs) {
-              if (typeof effectsBcs === "string") {
-                (formattedResponse.effects as any).bcs = effectsBcs;
-              }
+            const mergedEffects = formattedResponse.effects as TransactionEffects & { bcs?: string };
+            if (!mergedEffects.bcs && effectsBcs && typeof effectsBcs === "string") {
+              mergedEffects.bcs = effectsBcs;
             }
           }
           if (fullTx.checkpoint) {
@@ -411,11 +360,6 @@ export class GrpcTransactionHandler {
           }
         }
 
-        console.log("[gRPC] Final response effects:", {
-          hasEffects: !!formattedResponse.effects,
-          effectsBcs: (formattedResponse.effects as any)?.bcs ? "present" : "missing",
-          effectsStatus: formattedResponse.effects?.status,
-        });
       } else if (!formattedResponse.checkpoint && digest) {
         // If checkpoint is missing, try to fetch it
         try {
@@ -429,22 +373,11 @@ export class GrpcTransactionHandler {
         }
       }
 
-      // Final check: ensure rawEffects is present for useSignAndExecuteTransaction hook
-      // The hook specifically checks for effects.bcs or rawEffects
-      // Since gRPC doesn't provide BCS effects, we use rawEffects as a workaround
-      if (!(formattedResponse as any).rawEffects) {
-        // Create a minimal rawEffects array (empty array is truthy and satisfies the hook)
-        // The hook will see rawEffects exists and won't throw "Could not parse effects"
-        (formattedResponse as any).rawEffects = [];
-        console.log("[gRPC] Added empty rawEffects array for useSignAndExecuteTransaction compatibility");
+      // Ensure rawEffects is present for useSignAndExecuteTransaction hook compatibility
+      const responseWithRaw = formattedResponse as SuiTransactionBlockResponse & { rawEffects?: unknown[] };
+      if (!responseWithRaw.rawEffects) {
+        responseWithRaw.rawEffects = [];
       }
-
-      console.log("[gRPC] Returning response:", {
-        digest: formattedResponse.digest,
-        hasEffects: !!formattedResponse.effects,
-        hasRawEffects: !!(formattedResponse as any).rawEffects,
-        effectsBcs: (formattedResponse.effects as any)?.bcs ? "present" : "missing",
-      });
 
       return formattedResponse;
     } catch (error) {

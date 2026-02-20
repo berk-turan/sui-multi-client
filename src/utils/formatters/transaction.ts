@@ -2,8 +2,11 @@
  * @fileoverview Transaction response formatters.
  * formatGrpcTransaction: converts gRPC ExecutedTransaction to SuiTransactionBlockResponse.
  * formatGraphQLTransaction: converts GraphQL transaction to same format for consistency.
+ * Uses flexible types for protobuf/GraphQL response structures that lack static schema.
  * @module utils/formatters/transaction
  */
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- Protobuf and GraphQL responses have dynamic shapes; formatters bridge to SuiClient types */
 
 import type { SuiTransactionBlockResponse, SuiTransactionBlockResponseOptions, GasCostSummary, TransactionEffects } from "@mysten/sui/client";
 
@@ -11,7 +14,6 @@ import type { SuiTransactionBlockResponse, SuiTransactionBlockResponseOptions, G
  * Normalizes parsedJson to match SuiClient format.
  * Mainly handles variant structures to match SuiClient's format.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function normalizeParsedJson(json: any): any {
   if (!json || typeof json !== "object" || Array.isArray(json)) {
     return json;
@@ -20,9 +22,6 @@ function normalizeParsedJson(json: any): any {
   const normalized: any = {};
   for (const [key, value] of Object.entries(json)) {
     if (value && typeof value === "object" && !Array.isArray(value)) {
-      // Handle variant structures: SuiClient uses { variant: "Plain", fields: {...} }
-      // gRPC might use { "@variant": "Plain", ... } or { "_variant_name": "Plain", ... }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const valueAny = value as any;
       if ("@variant" in valueAny || ("_variant_name" in valueAny && !("variant" in valueAny))) {
         const variantName = valueAny["@variant"] || valueAny._variant_name;
@@ -37,7 +36,6 @@ function normalizeParsedJson(json: any): any {
           fields: normalizeParsedJson(fields),
         };
       } else if ("variant" in valueAny && "fields" in valueAny) {
-        // Already in SuiClient format, just normalize nested values
         normalized[key] = {
           variant: valueAny.variant,
           fields: normalizeParsedJson(valueAny.fields),
@@ -61,21 +59,16 @@ function normalizeParsedJson(json: any): any {
  * Converts protobuf Value (google.protobuf.Value) to plain JSON.
  * Protobuf Value has a oneof kind field structure.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function convertProtobufValueToJson(value: any): any {
   if (!value) {
     return value;
   }
 
-  // Check for oneofKind structure (protobuf oneof)
-  // Can be: { oneofKind: "stringValue", stringValue: "..." } 
-  // Or nested: { kind: { oneofKind: "structValue", structValue: {...} } }
   const oneofKind = value.oneofKind;
   const nestedKind = value.kind;
   const actualKind = oneofKind || (nestedKind?.oneofKind ? nestedKind.oneofKind : nestedKind);
   
   if (!actualKind) {
-    // If no kind, might be a plain object - try to convert nested values
     if (typeof value === "object" && !Array.isArray(value) && value !== null) {
       const result: any = {};
       for (const [key, val] of Object.entries(value)) {
@@ -123,7 +116,6 @@ function convertProtobufValueToJson(value: any): any {
 /**
  * Formats a gRPC ExecutedTransaction to SuiTransactionBlockResponse.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponseOptions = {}): SuiTransactionBlockResponse {
   const response: SuiTransactionBlockResponse = {
     digest: tx.digest || "",
@@ -271,9 +263,7 @@ export function formatGrpcTransaction(tx: any, opts: SuiTransactionBlockResponse
     }
     
     if (events.length > 0) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       response.events = events.map((ev: any, index: number) => {
-        // Parse parsedJson from gRPC protobuf Value format
         let parsedJson: any = null;
         if (ev.json) {
           // gRPC returns google.protobuf.Value which can be converted to JSON
@@ -498,15 +488,10 @@ export function formatGraphQLTransaction(tx: any, opts: SuiTransactionBlockRespo
   // Format events
   if (opts.showEvents && tx.effects?.events?.nodes) {
     response.events = tx.effects.events.nodes.map(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (ev: any, index: number) => {
-        // Extract event type from contents.type.repr (Beta schema)
         let eventType = ev.contents?.type?.repr || "";
         
-        // If type is missing, try to extract from GraphQL errors (JSON layout calculation failures)
-        // This happens when GraphQL can't calculate JSON layout but event data is still available
         if (!eventType && result?.errors) {
-          // Find error for this specific event
           const errorForEvent = result.errors.find((err: any) => {
             if (err.path && Array.isArray(err.path)) {
               const pathStr = err.path.join(".");

@@ -1,5 +1,7 @@
 /**
  * @fileoverview GraphQL object handler - handles object-related queries.
+ * multiGetObjects queries each object in parallel (GraphQL Beta has no batch objectIds filter).
+ * Uses formatGraphQLObject to normalize response to SuiClient format.
  * @module transport/handlers/graphql/ObjectHandler
  */
 

@@ -1,5 +1,6 @@
 /**
  * @fileoverview GraphQL query exports - re-export all queries for backward compatibility.
+ * Handlers import from here. Each domain (balance, object, transaction, event, checkpoint) has its own file.
  * @module transport/graphql/queries
  */
 

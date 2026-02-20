@@ -1,5 +1,7 @@
 /**
  * @fileoverview Object-related methods for SuiMultiClient.
+ * Maps SuiClient filter format (StructType, Package) to transport params (structType, objectType).
+ * Returns notExists or dynamicFieldNotFound error when both transports fail.
  * @module client/methods/object
  */
 

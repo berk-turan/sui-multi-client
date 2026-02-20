@@ -1,5 +1,7 @@
 /**
  * @fileoverview GraphQL transaction handler - handles transaction-related queries.
+ * Filters non-critical GraphQL errors (e.g. event JSON layout) so we still return transaction data.
+ * executeTransactionBlock uses mutation; getTransactionBlock uses query with TRANSACTION_FIELDS_FRAGMENT.
  * @module transport/handlers/graphql/TransactionHandler
  */
 

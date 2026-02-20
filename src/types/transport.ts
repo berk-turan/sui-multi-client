@@ -1,9 +1,11 @@
 /**
  * @fileoverview Transport-related type definitions.
+ * Defines how SuiMultiClient routes requests: GRPC_FIRST tries gRPC then GraphQL,
+ * GRAPHQL_FIRST does the opposite. ONLY modes disable fallback.
  * @module types/transport
  */
 
-/** Available transport types. */
+/** Available transport types: graphql or gRPC. */
 export type TransportType = "graphql" | "grpc";
 
 /** Transport priority for method routing. */
@@ -17,7 +19,7 @@ export enum TransportPriority {
 /** Maps method names to their preferred transport priority. */
 export type MethodPreferences = Record<string, TransportPriority>;
 
-/** Default transport preferences for SuiClient methods. */
+/** Default transport preferences. Simple reads use gRPC; complex queries use GraphQL; executeTransactionBlock is gRPC only. */
 export const DEFAULT_METHOD_PREFERENCES: MethodPreferences = {
   // Simple reads - gRPC preferred
   getObject: TransportPriority.GRPC_FIRST,

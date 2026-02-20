@@ -1,5 +1,6 @@
 /**
  * @fileoverview Default endpoint URLs for Sui networks.
+ * Each network has separate GraphQL and gRPC URLs. Custom endpoints override these.
  * @module constants/endpoints
  */
 
@@ -18,7 +19,7 @@ export const GRAPHQL_ENDPOINTS: Record<Network, string> = {
 
 /**
  * Sui gRPC API endpoints for each network.
- * Uses fullnode endpoints with gRPC support.
+ * Uses fullnode endpoints. gRPC is typically faster for simple reads.
  */
 export const GRPC_ENDPOINTS: Record<Network, string> = {
   mainnet: "https://fullnode.mainnet.sui.io:443",

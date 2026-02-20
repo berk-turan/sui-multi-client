@@ -1,5 +1,6 @@
 /**
  * @fileoverview Balance-related type definitions.
+ * BalanceResponse is the internal format; handlers convert to SDK CoinBalance at client level.
  * @module types/balance
  */
 

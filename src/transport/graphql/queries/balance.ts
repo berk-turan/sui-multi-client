@@ -1,5 +1,6 @@
 /**
  * @fileoverview GraphQL queries for balance and coin operations.
+ * Uses Sui GraphQL schema (latest). coinType.repr for canonical type string.
  * @module transport/graphql/queries/balance
  */
 

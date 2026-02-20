@@ -1,5 +1,7 @@
 /**
  * @fileoverview GraphQL response formatters.
+ * Converts GraphQL object shape to SuiClient-compatible SuiObjectData format.
+ * Handles AddressOwner, Shared, Immutable owner types.
  * @module utils/formatters/graphql
  */
 

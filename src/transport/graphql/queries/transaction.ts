@@ -1,5 +1,7 @@
 /**
  * @fileoverview GraphQL queries for transaction operations.
+ * TRANSACTION_FIELDS_FRAGMENT reused for getTransactionBlock and queryTransactionBlocks.
+ * EXECUTE_TRANSACTION_MUTATION for write; others are queries.
  * @module transport/graphql/queries/transaction
  */
 

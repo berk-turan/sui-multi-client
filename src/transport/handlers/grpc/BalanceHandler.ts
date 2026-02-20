@@ -1,5 +1,6 @@
 /**
  * @fileoverview gRPC balance handler - handles balance-related queries.
+ * Uses client.core.getBalance and stateService.listBalances. Returns null on error for fallback.
  * @module transport/handlers/grpc/BalanceHandler
  */
 

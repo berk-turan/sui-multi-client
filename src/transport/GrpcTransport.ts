@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * @fileoverview gRPC transport implementation for Sui network.
+ * getCoins and getCheckpoint are implemented here (not in handlers) due to gRPC-specific response mapping.
+ * Handlers handle most methods; complex mappings like Checkpoint use any for gRPC protobuf flexibility.
  * @module transport/GrpcTransport
  */
 

@@ -1,5 +1,6 @@
 /**
  * @fileoverview Example: Fetching objects using SuiMultiClient with options.
+ * Uses well-known objects (clock, system state). Shows showContent, showOwner, batch fetch.
  *
  * This example demonstrates:
  * - Fetching objects with different options
@@ -49,7 +50,7 @@ async function main() {
   console.log("\n2. Fetch with Content (showContent: true)");
   try {
     const response = await client.getObject({
-      id: SUI_CLOCK_OBJECT,
+      id: "0xb8e4e82a1580d0d97f8153b13dda8ed90aae181d49e78dc3915167bb3c4f930d",
       options: {
         showType: true,
         showOwner: true,

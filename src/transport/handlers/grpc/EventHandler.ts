@@ -1,5 +1,7 @@
 /**
  * @fileoverview gRPC event handler - handles event-related queries.
+ * Transaction filter: fetches tx and extracts events. Other filters return empty to trigger GraphQL fallback.
+ * gRPC event subscription APIs differ; queryEvents supports Transaction filter only for events.
  * @module transport/handlers/grpc/EventHandler
  */
 

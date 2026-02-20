@@ -1,5 +1,7 @@
 /**
  * @fileoverview Transaction response formatters.
+ * formatGrpcTransaction: converts gRPC ExecutedTransaction to SuiTransactionBlockResponse.
+ * formatGraphQLTransaction: converts GraphQL transaction to same format for consistency.
  * @module utils/formatters/transaction
  */
 

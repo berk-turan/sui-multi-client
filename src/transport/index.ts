@@ -1,5 +1,7 @@
 /**
  * @fileoverview Transport implementations for Sui network communication.
+ * Transport is abstract base; GraphQLTransport and GrpcTransport implement it.
+ * Both return normalized SuiClient-compatible types.
  * @module transport
  */
 

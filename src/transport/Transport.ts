@@ -1,5 +1,7 @@
 /**
  * @fileoverview Abstract base class for transport implementations.
+ * GraphQLTransport and GrpcTransport extend this. Both must implement the same method signatures.
+ * Return types are normalized so SuiMultiClient can use either transport interchangeably.
  * @module transport/Transport
  */
 

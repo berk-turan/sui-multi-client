@@ -1,5 +1,6 @@
 /**
  * @fileoverview Client configuration type definitions.
+ * ClientConfig defines network, custom endpoints, and per-method transport preferences.
  * @module types/config
  */
 

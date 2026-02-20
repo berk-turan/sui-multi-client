@@ -1,5 +1,7 @@
 /**
  * @fileoverview Event-related methods for SuiMultiClient.
+ * queryEvents uses SuiEventFilter (Transaction, Sender, MoveEventType, Package, etc.).
+ * Returns empty paginated result when both transports fail.
  * @module client/methods/event
  */
 

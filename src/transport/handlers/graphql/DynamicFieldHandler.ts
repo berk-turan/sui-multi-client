@@ -1,5 +1,7 @@
 /**
  * @fileoverview GraphQL dynamic field handler - handles dynamic field queries.
+ * Uses deriveDynamicFieldID and serializeBcsValue for dynamic field name handling.
+ * getDynamicFieldObject fetches by derived ID when GraphQL returns MoveObject.
  * @module transport/handlers/graphql/DynamicFieldHandler
  */
 

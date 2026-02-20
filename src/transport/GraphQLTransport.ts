@@ -1,5 +1,7 @@
 /**
  * @fileoverview GraphQL transport implementation for Sui network.
+ * Delegates to handlers (Balance, Object, Transaction, Event, DynamicField).
+ * EventHandler fetches transaction first when querying by digest (GraphQL Beta limitation).
  * @module transport/GraphQLTransport
  */
 

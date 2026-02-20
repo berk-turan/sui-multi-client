@@ -1,5 +1,6 @@
 /**
  * @fileoverview Example: Balance and coin-related operations using SuiMultiClient.
+ * Demonstrates transport preference (GraphQL vs gRPC) and fallback behavior.
  *
  * This example demonstrates:
  * - getBalance: Get balance for a specific coin type

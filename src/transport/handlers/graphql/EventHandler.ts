@@ -1,6 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * @fileoverview GraphQL event handler - handles event-related queries.
+ * Transaction filter: GraphQL Beta lacks transactionDigest in EventFilter; we fetch tx and extract events.
+ * Other filters (Sender, Package, MoveEventType) use QUERY_EVENTS_QUERY.
  * @module transport/handlers/graphql/EventHandler
  */
 

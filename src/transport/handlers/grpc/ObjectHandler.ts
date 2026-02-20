@@ -1,5 +1,6 @@
 /**
  * @fileoverview gRPC object handler - handles object-related queries.
+ * batchGetObjects supports batch; formatGrpcObject and buildGrpcReadMask normalize to SuiClient format.
  * @module transport/handlers/grpc/ObjectHandler
  */
 

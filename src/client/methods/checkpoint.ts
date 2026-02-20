@@ -1,5 +1,6 @@
 /**
  * @fileoverview Checkpoint-related methods for SuiMultiClient.
+ * getCheckpoint id can be sequence number (string) or digest. Throws when both transports fail.
  * @module client/methods/checkpoint
  */
 

@@ -1,5 +1,6 @@
 /**
  * @fileoverview GraphQL queries for object operations.
+ * asMoveObject for Move objects; owner supports AddressOwner, Shared, Immutable, ObjectOwner.
  * @module transport/graphql/queries/object
  */
 

@@ -67,16 +67,19 @@ Related to #
 <!-- If this PR introduces breaking changes, describe them and provide migration instructions -->
 
 **Before:**
+
 ```typescript
 // Old code
 ```
 
 **After:**
+
 ```typescript
 // New code
 ```
 
 **Migration Guide:**
+
 ```typescript
 // How to migrate existing code
 ```

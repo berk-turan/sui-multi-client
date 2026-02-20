@@ -1,5 +1,7 @@
 /**
  * @fileoverview gRPC dynamic field handler - handles dynamic field queries.
+ * listDynamicFields returns pageToken for cursor. decodeBcsValue decodes field name by type.
+ * getDynamicFieldObject uses objectHandler when value is Object type.
  * @module transport/handlers/grpc/DynamicFieldHandler
  */
 

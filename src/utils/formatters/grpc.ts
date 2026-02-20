@@ -1,5 +1,7 @@
 /**
  * @fileoverview gRPC response formatters.
+ * formatGrpcObject converts protobuf object to SuiObjectData. formatGrpcOwner maps kind (1-4) to ObjectOwner.
+ * buildGrpcReadMask maps SuiObjectDataOptions to gRPC read mask paths.
  * @module utils/formatters/grpc
  */
 

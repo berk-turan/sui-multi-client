@@ -1,5 +1,6 @@
 /**
  * @fileoverview Example: Querying events using SuiMultiClient.
+ * Uses custom Talus Labs endpoints. Transaction and MoveEventType filters demonstrated.
  *
  * This example demonstrates:
  * - Querying events by transaction digest

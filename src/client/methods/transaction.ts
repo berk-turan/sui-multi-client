@@ -1,5 +1,7 @@
 /**
  * @fileoverview Transaction-related methods for SuiMultiClient.
+ * executeTransactionBlock is GRPC_ONLY by default. Others use preference with fallback.
+ * Returns minimal { digest } when both transports fail.
  * @module client/methods/transaction
  */
 

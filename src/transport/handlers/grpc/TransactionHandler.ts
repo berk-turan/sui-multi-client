@@ -1,5 +1,7 @@
 /**
  * @fileoverview gRPC transaction handler - handles transaction-related queries.
+ * Uses ledgerService for get/batch/query. executeTransactionBlock uses transactionService.executeTransaction.
+ * formatGrpcTransaction normalizes protobuf response to SuiTransactionBlockResponse.
  * @module transport/handlers/grpc/TransactionHandler
  */
 

@@ -1,0 +1,68 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "style", "info"],
+  "instructions": "Review PRs for sui-multi-client: a TypeScript dual-transport (GraphQL/gRPC) Sui blockchain client. Enforce project standards, architecture consistency, and SuiClient compatibility. Give constructive, prioritized feedback with clear next steps.",
+  "ignorePatterns": "dist/**\nnode_modules/**\n*.generated.*\nyarn.lock\npackage-lock.json",
+  "excludeAuthors": ["dependabot[bot]", "renovate[bot]"],
+  "customContext": {
+    "rules": [
+      {
+        "rule": "Prefer explicit TypeScript types; avoid any. Use unknown when type is uncertain.",
+        "scope": ["src/**/*.ts"]
+      },
+      {
+        "rule": "Use Array instead of Record, Set, or Map when the goal can be achieved with an array.",
+        "scope": ["src/**/*.ts"]
+      },
+      {
+        "rule": "Do not add dynamic import unless strictly necessary.",
+        "scope": ["src/**/*.ts"]
+      },
+      {
+        "rule": "No Turkish content in code, comments, or user-facing strings. Keep all text in English.",
+        "scope": ["src/**/*.ts", "examples/**/*.ts"]
+      },
+      {
+        "rule": "Add JSDoc for all public APIs: parameters, return types, and exceptions.",
+        "scope": ["src/**/*.ts"]
+      },
+      {
+        "rule": "Handler pairs (GraphQL + gRPC) must return normalized SuiClient-compatible types. Both transports must handle the same method.",
+        "scope": ["src/transport/handlers/**/*.ts"]
+      },
+      {
+        "rule": "Handle errors explicitly; do not use bare catch. Let transport layer handle fallback; handlers should propagate errors.",
+        "scope": ["src/transport/**/*.ts"]
+      },
+      {
+        "rule": "GraphQL queries belong in src/transport/graphql/queries/. Handle result.errors and null responses.",
+        "scope": ["src/transport/graphql/**/*.ts"]
+      },
+      {
+        "rule": "Follow Conventional Commits: feat, fix, docs, test, refactor, chore with scope (client, transport, graphql, grpc, handlers, utils).",
+        "scope": []
+      }
+    ],
+    "files": [
+      {
+        "path": ".greptile/REVIEW_STANDARDS.md",
+        "description": "Project-specific review standards: architecture, coding style, handler consistency, error handling"
+      },
+      {
+        "path": "CONTRIBUTING.md",
+        "description": "Contribution guidelines: setup, coding standards, commit format"
+      }
+    ],
+    "other": [
+      {
+        "content": "sui-multi-client extends @mysten/sui SuiClient. Overridden methods route between GraphQL and gRPC based on methodPreferences. Default transport: GRPC_FIRST for simple reads, GRAPHQL_FIRST for complex queries. executeTransactionBlock is GRPC_ONLY. Inherited (non-overridden) methods use parent SuiClient's GraphQL transport."
+      },
+      {
+        "content": "When reviewing: Use severity labels (blocking, important, nit, suggestion). Be specific and actionable. Suggest alternatives with examples. Focus on architecture fit, type safety, and SuiClient compatibility. Skip nitpicking formatting (ESLint handles it)."
+      }
+    ]
+  },
+  "shouldUpdateDescription": false,
+  "updateExistingSummaryComment": true,
+  "fixWithAI": true
+}

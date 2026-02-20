@@ -1,5 +1,6 @@
 /**
  * @fileoverview GraphQL queries for checkpoint operations.
+ * Beta schema: checkpoint by sequenceNumber. Digest lookup may require different query.
  * @module transport/graphql/queries/checkpoint
  */
 

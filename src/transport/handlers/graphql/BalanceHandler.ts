@@ -1,5 +1,6 @@
 /**
  * @fileoverview GraphQL balance handler - handles balance-related queries.
+ * Returns null on error so transport layer can attempt fallback. Queries defined in graphql/queries/balance.
  * @module transport/handlers/graphql/BalanceHandler
  */
 

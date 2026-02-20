@@ -1,5 +1,6 @@
 /**
  * @fileoverview BCS encoding and decoding utilities.
+ * Used for dynamic field names and event data. Supports Move primitives: u64, address, string, etc.
  * @module utils/bcs
  */
 

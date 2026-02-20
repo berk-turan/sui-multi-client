@@ -1,8 +1,7 @@
 /**
  * @fileoverview Main entry point for sui-multi-client.
- *
- * A multi-transport Sui client supporting both GraphQL and gRPC protocols.
- * Provides intelligent routing with automatic fallback between transports.
+ * SuiMultiClient extends SuiClient. Overrides 16 methods; others use parent GraphQL transport.
+ * Re-exports types and constants for consumer convenience.
  *
  * @packageDocumentation
  * @module sui-multi-client

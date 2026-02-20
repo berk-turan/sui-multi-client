@@ -1,5 +1,7 @@
 /**
  * @fileoverview Multi-transport Sui client supporting GraphQL and gRPC.
+ * Extends SuiClient. Parent uses SuiClientGraphQLTransport for non-overridden methods.
+ * Single custom endpoint disables fallback to avoid cross-network calls.
  * @module client/SuiMultiClient
  */
 

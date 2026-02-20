@@ -1,5 +1,6 @@
 /**
  * @fileoverview Balance and coin-related methods for SuiMultiClient.
+ * Each execute* function tries preferred transport, then fallback. GRPC_ONLY/GRAPHQL_ONLY throw on failure.
  * @module client/methods/balance
  */
 

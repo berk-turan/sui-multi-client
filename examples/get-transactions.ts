@@ -1,5 +1,6 @@
 /**
  * @fileoverview Example: Fetching transactions using SuiMultiClient.
+ * Default preferences: queryTransactionBlocks uses GraphQL first for rich data.
  *
  * This example demonstrates:
  * - Fetching a single transaction by digest
@@ -28,7 +29,7 @@ async function main() {
   try {
     const result = await client.queryTransactionBlocks({
       limit: 5,
-      options: { showEffects: true },
+      options: { showEffects: true, showInput: true, showEvents: true, showBalanceChanges: true, showObjectChanges: true },
     });
 
     console.log(`   Found ${result.data.length} transactions, hasNextPage: ${result.hasNextPage}`);

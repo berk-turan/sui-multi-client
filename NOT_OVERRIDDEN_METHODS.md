@@ -1,4 +1,4 @@
-# SuiClient Metodları - Override Edilmemiş Olanlar
+# SuiClient Methods - Not Overridden
 
 Bu dosya, `SuiClient`'ta bulunan ancak `SuiMultiClient`'ta override edilmemiş metodları listeler.
 

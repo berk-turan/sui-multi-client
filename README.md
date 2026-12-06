@@ -76,6 +76,18 @@ await client.waitForTransaction({ result });
 Building, gas selection, execution and waiting all go through the routed Core API, so each step
 falls back on its own.
 
+### With dapp-kit
+
+```ts
+import { createDAppKit } from "@mysten/dapp-kit-core";
+import { SuiMultiClient } from "sui-multi-client";
+
+export const dAppKit = createDAppKit({
+  networks: ["mainnet", "testnet"],
+  createClient: (network) => new SuiMultiClient({ network }),
+});
+```
+
 ## Transport preferences
 
 | Preference       | Behavior                                                          |
@@ -105,7 +117,8 @@ client.transportOrder("listEvents"); // ["graphql", "grpc"]
 The keys of `methods` are the Core API method names (`getObjects`, `listCoins`, `getTransaction`,
 `executeTransaction`, `simulateTransaction`, `listEvents`, `resolveTransactionPlugin`, …) plus
 `streams`. Methods the SDK builds on top of those, such as `getObject`, `getDynamicField` and
-`waitForTransaction`, follow the preference of the method they call.
+`waitForTransaction`, follow the preference of the method they call. The constructor throws on an
+unknown preference or method name; `TRANSPORT_PREFERENCES` and `ROUTED_METHODS` list the valid ones.
 
 ## When a call falls back
 
@@ -162,7 +175,7 @@ const client = new SuiMultiClient({
 ```
 
 `context` holds `method`, the failed `transport` and `fallbackOnNotFound`. `onFallback` runs before
-each fallback; errors it throws are ignored.
+each fallback and may be async; whatever it throws or rejects with is ignored.
 
 ## Pagination
 
@@ -218,6 +231,17 @@ The client does not hide them; they show up depending on which transport answers
   `INVALID_ARGUMENT`, while GraphQL accepts them. Use full 64-hex-digit addresses.
 - **Transport-specific fields**: `include` options and result fields that only one transport
   supports, such as gRPC's `protoJson`, are not part of this client's types.
+- **GraphQL errors inside a successful response**: when the GraphQL service answers HTTP 200 with
+  an `errors` list, such as a query that timed out on the server, the SDK throws a plain `Error`
+  with only the server's message (or an `AggregateError` of them); the error code is not kept. The
+  default policy cannot tell those from request errors, so it does not fall back on them. This
+  only matters when GraphQL is tried first. To fall back on them anyway, match the message:
+
+  ```ts
+  shouldFallback: (error, context) =>
+    isFallbackError(error, context) ||
+    (context.transport === "graphql" && error instanceof Error && /timed out/i.test(error.message)),
+  ```
 
 ## API
 
@@ -232,6 +256,7 @@ The client does not hide them; they show up depending on which transport answers
 | `AllTransportsFailedError` | Every allowed transport failed. `failures`, `method`, `cause`.            |
 | `MixedCursorError`         | One request carried cursors from both transports.                         |
 | `GRPC_ENDPOINTS`, `GRAPHQL_ENDPOINTS` | The default endpoints per network.                             |
+| `TRANSPORT_PREFERENCES`, `ROUTED_METHODS` | The valid `preference` values and `methods` keys.          |
 
 ### Options
 
@@ -244,7 +269,7 @@ The client does not hide them; they show up depending on which transport answers
 | `methods`             | `Partial<Record<RoutedMethod, TransportPreference>>` | `{}`                |
 | `fallbackOnNotFound`  | `boolean`                                  | `true`                        |
 | `shouldFallback`      | `(error, context) => boolean`              | `isFallbackError`             |
-| `onFallback`          | `(event: FallbackEvent) => void`           | none                          |
+| `onFallback`          | `(event: FallbackEvent) => unknown`        | none                          |
 | `mvr`                 | `SuiClientTypes.MvrOptions`                | as in the SDK                 |
 | `restrictedMoveCalls` | `readonly string[]`                        | as in the SDK                 |
 

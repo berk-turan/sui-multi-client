@@ -8,10 +8,12 @@ export {
   type FallbackContext,
   type TransportFailure,
 } from "./errors.js";
-export type {
-  FallbackEvent,
-  RoutedMethod,
-  SuiMultiClientOptions,
-  Transport,
-  TransportPreference,
+export {
+  ROUTED_METHODS,
+  TRANSPORT_PREFERENCES,
+  type FallbackEvent,
+  type RoutedMethod,
+  type SuiMultiClientOptions,
+  type Transport,
+  type TransportPreference,
 } from "./types.js";

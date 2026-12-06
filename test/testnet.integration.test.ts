@@ -111,4 +111,16 @@ describe("testnet", () => {
       );
     }
   });
+
+  it.each(["grpc-only", "graphql-only"] as const)("streams checkpoints over %s", async (streams) => {
+    const client = new SuiMultiClient({ network: "testnet", methods: { streams } });
+    const signal = AbortSignal.timeout(30_000);
+    const sequence: bigint[] = [];
+    for await (const frame of client.streamCheckpoints({ signal })) {
+      sequence.push(BigInt(frame.checkpoint.sequenceNumber));
+      if (sequence.length === 3) break;
+    }
+    expect(sequence[1]! - sequence[0]!).toBe(1n);
+    expect(sequence[2]! - sequence[1]!).toBe(1n);
+  });
 });

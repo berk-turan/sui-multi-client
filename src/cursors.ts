@@ -8,7 +8,7 @@ import type { Transport } from "./types.js";
  */
 const PREFIXES: Record<Transport, string> = { grpc: "grpc:", graphql: "graphql:" };
 
-export function wrapCursor(transport: Transport, cursor: string | null | undefined): string | null {
+function wrapCursor(transport: Transport, cursor: string | null | undefined): string | null {
   return cursor == null ? null : PREFIXES[transport] + cursor;
 }
 

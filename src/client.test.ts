@@ -16,6 +16,29 @@ function setup(options: Partial<SuiMultiClientOptions> = {}) {
   return { client, grpc: client.grpc.core, graphql: client.graphql.core, onFallback };
 }
 
+describe("API surface", () => {
+  const methods = (prototype: object) => Object.getOwnPropertyNames(prototype).filter((name) => name !== "constructor");
+
+  it("has every method of SuiGrpcClient", () => {
+    // verifyZkLoginSignature is deprecated in the SDK; client.core still has it.
+    const missing = methods(SuiGrpcClient.prototype).filter(
+      (name) => name !== "verifyZkLoginSignature" && !(name in SuiMultiClient.prototype),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("routes every Core API method both transports implement", () => {
+    const { client } = setup();
+    const core = Object.getPrototypeOf(client.core) as object;
+    for (const transport of [client.grpc.core, client.graphql.core]) {
+      const unrouted = methods(Object.getPrototypeOf(transport) as object).filter(
+        (name) => !Object.hasOwn(core, name),
+      );
+      expect(unrouted).toEqual([]);
+    }
+  });
+});
+
 describe("construction", () => {
   it("uses the default endpoints of known networks", () => {
     const { client } = setup();

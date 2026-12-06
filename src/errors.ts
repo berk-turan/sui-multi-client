@@ -47,6 +47,7 @@ const MAX_CAUSE_DEPTH = 4;
 
 function isTransportFailure(error: unknown, depth: number): boolean {
   if (!(error instanceof Error)) return false;
+  if (error instanceof AttemptTimeoutError) return true;
 
   // SuiGraphQLRequestError sets `reason` when repeating the request may succeed.
   if (error instanceof SuiClientError && "reason" in error) {
@@ -95,6 +96,25 @@ export class AllTransportsFailedError extends SuiClientError {
     this.name = "AllTransportsFailedError";
     this.method = method;
     this.failures = failures;
+  }
+}
+
+/**
+ * The error an attempt fails with when it takes longer than `attemptTimeout`. The default policy
+ * falls back on it; it appears in `onFallback` events and in `AllTransportsFailedError.failures`.
+ */
+export class AttemptTimeoutError extends SuiClientError {
+  readonly method: string;
+  readonly transport: Transport;
+  /** The timeout that elapsed, in milliseconds. */
+  readonly timeout: number;
+
+  constructor(method: string, transport: Transport, timeout: number) {
+    super(`${method} on ${transport} timed out after ${timeout} ms`);
+    this.name = "AttemptTimeoutError";
+    this.method = method;
+    this.transport = transport;
+    this.timeout = timeout;
   }
 }
 

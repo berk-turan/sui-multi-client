@@ -6,13 +6,21 @@ import type { TransactionPlugin } from "@mysten/sui/transactions";
 import { MultiCoreClient } from "./core.js";
 import { GRAPHQL_ENDPOINTS, GRPC_ENDPOINTS, isKnownNetwork } from "./endpoints.js";
 import { isFallbackError } from "./errors.js";
+import { HealthTracker } from "./health.js";
 import {
   ROUTED_METHODS,
   TRANSPORT_PREFERENCES,
   type RoutedMethod,
   type SuiMultiClientOptions,
   type Transport,
+  type TransportHealth,
 } from "./types.js";
+
+const DEFAULT_ATTEMPT_TIMEOUT = 30_000;
+const DEFAULT_FAILURE_THRESHOLD = 3;
+const DEFAULT_COOLDOWN = 30_000;
+/** The longest delay `setTimeout` supports; a longer one fires at once. */
+const MAX_TIMEOUT = 2 ** 31 - 1;
 
 /** Rejects preferences and method names TypeScript would catch, for JavaScript callers. */
 function validatePreferences({ preference, methods }: SuiMultiClientOptions): void {
@@ -30,6 +38,39 @@ function validatePreferences({ preference, methods }: SuiMultiClientOptions): vo
     }
     check(value, `methods.${method}`);
   }
+}
+
+/** Rejects timeouts and circuit breaker settings that would misbehave rather than fail. */
+function validateLimits({ attemptTimeout, circuitBreaker }: SuiMultiClientOptions): void {
+  const isDelay = (value: unknown) => typeof value === "number" && value > 0 && value <= MAX_TIMEOUT;
+  if (attemptTimeout !== undefined && attemptTimeout !== false && !isDelay(attemptTimeout)) {
+    throw new TypeError(
+      `SuiMultiClient: attemptTimeout is ${String(attemptTimeout)}; expected false or milliseconds from 1 to ${MAX_TIMEOUT}`,
+    );
+  }
+  if (circuitBreaker === undefined || circuitBreaker === false) return;
+
+  const { failureThreshold, cooldown } = circuitBreaker;
+  if (failureThreshold !== undefined && !(Number.isInteger(failureThreshold) && failureThreshold >= 1)) {
+    throw new TypeError(
+      `SuiMultiClient: circuitBreaker.failureThreshold is ${String(failureThreshold)}; expected a whole number of at least 1`,
+    );
+  }
+  if (cooldown !== undefined && !isDelay(cooldown)) {
+    throw new TypeError(
+      `SuiMultiClient: circuitBreaker.cooldown is ${String(cooldown)}; expected milliseconds from 1 to ${MAX_TIMEOUT}`,
+    );
+  }
+}
+
+function healthTracker({ circuitBreaker, onHealthChange }: SuiMultiClientOptions): HealthTracker {
+  const { failureThreshold = DEFAULT_FAILURE_THRESHOLD, cooldown = DEFAULT_COOLDOWN } = circuitBreaker || {};
+  return new HealthTracker({
+    // Turned off, the tracker still counts failures for health() but never makes a transport unhealthy.
+    failureThreshold: circuitBreaker === false ? Infinity : failureThreshold,
+    cooldown,
+    onChange: onHealthChange,
+  });
 }
 
 function grpcClient(options: SuiMultiClientOptions): SuiGrpcClient {
@@ -63,10 +104,12 @@ export class SuiMultiClient extends BaseClient {
   core: MultiCoreClient;
   readonly #grpc: SuiGrpcClient;
   readonly #graphql: SuiGraphQLClient;
+  readonly #health: HealthTracker;
 
   constructor(options: SuiMultiClientOptions) {
     super({ network: options.network });
     validatePreferences(options);
+    validateLimits(options);
 
     this.#grpc = grpcClient(options);
     this.#graphql = graphqlClient(options);
@@ -81,6 +124,7 @@ export class SuiMultiClient extends BaseClient {
       }
     }
 
+    this.#health = healthTracker(options);
     this.core = new MultiCoreClient({
       base: this,
       network: options.network,
@@ -88,6 +132,8 @@ export class SuiMultiClient extends BaseClient {
       preference: options.preference ?? "grpc-first",
       methods: options.methods ?? {},
       fallbackOnNotFound: options.fallbackOnNotFound ?? true,
+      attemptTimeout: options.attemptTimeout ?? DEFAULT_ATTEMPT_TIMEOUT,
+      health: this.#health,
       shouldFallback: options.shouldFallback ?? isFallbackError,
       onFallback: options.onFallback,
       mvr: options.mvr,
@@ -109,9 +155,14 @@ export class SuiMultiClient extends BaseClient {
     return this.core.mvr;
   }
 
-  /** The transports `method` tries, in order. */
+  /** The transports `method` tries right now, in order. */
   transportOrder(method: RoutedMethod): Transport[] {
     return this.core.transportOrder(method);
+  }
+
+  /** Each transport's health as the circuit breaker sees it, for health checks and metrics. */
+  health(): Record<Transport, TransportHealth> {
+    return this.#health.snapshot();
   }
 
   /**

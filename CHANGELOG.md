@@ -6,7 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `attemptTimeout` (default 30 seconds): an attempt that runs longer is aborted and the call falls
+  back with an `AttemptTimeoutError`. Before, a transport that never answered held the call
+  forever, since the SDK sets no timeout. Transaction resolution is not timed out.
+- A circuit breaker (`circuitBreaker`, default 3 failures and a 30-second cooldown): a transport
+  that keeps failing is tried last until the cooldown passes, so calls stop paying for its
+  failures. `onHealthChange` reports when a transport goes down and comes back, and
+  `client.health()` reports each transport's state.
+
 ### Changed
+
+- `transportOrder(method)` reflects transport health: a `*-first` method lists an unhealthy
+  transport last.
 
 - `MultiCoreClientOptions` is no longer exported. `MultiCoreClient` is still exported as the type
   of `client.core`; create a `SuiMultiClient` rather than constructing it.

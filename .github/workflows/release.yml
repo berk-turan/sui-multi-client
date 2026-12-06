@@ -1,10 +1,12 @@
 name: Release
 
-# Publishes to npm when a version tag such as v0.1.0 is pushed.
+# Publishes to npm when a version tag such as v0.1.0 is pushed, using npm trusted publishing
+# (OIDC): no npm token is stored in this repository. npm adds provenance automatically.
 #
-# Needs an NPM_TOKEN repository secret (an npm automation or granular token with publish
-# access). `--provenance` links the package to this workflow run on npm; npm only accepts
-# provenance from public repositories.
+# One-time setup on npmjs.com: package settings → Trusted publishing → GitHub Actions, with
+# organization or user `berk-turan`, repository `sui-multi-client`, workflow filename
+# `release.yml`. The package has to exist first, so the very first version is published by hand;
+# this workflow skips publishing a version that is already on npm and only creates its release.
 
 on:
   push:
@@ -12,7 +14,7 @@ on:
 
 permissions:
   contents: write # create the GitHub release
-  id-token: write # npm provenance
+  id-token: write # npm trusted publishing
 
 jobs:
   publish:
@@ -24,22 +26,35 @@ jobs:
           node-version: 24
           cache: yarn
           registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install --global npm@^11.5.1
       - run: yarn install --frozen-lockfile
 
       - name: Check the tag matches package.json
+        id: version
         run: |
+          name="$(node -p 'require("./package.json").name')"
           version="$(node -p 'require("./package.json").version')"
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "Tag $GITHUB_REF_NAME does not match package.json version $version" >&2
             exit 1
           fi
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "$name@$version is already on npm; skipping publish"
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          fi
 
       # prepublishOnly runs lint, typecheck, unit tests and the build.
-      - run: npm publish --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - if: steps.version.outputs.published != 'true'
+        run: npm publish
 
       - name: Create the GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists"
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" \
+              --notes "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
+          fi
         env:
           GH_TOKEN: ${{ github.token }}

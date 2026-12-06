@@ -4,6 +4,8 @@ A [`@mysten/sui`](https://sdk.mystenlabs.com/typescript) v3 client that sends ea
 or GraphQL and falls back to the other transport when the first one fails.
 
 [![npm version](https://img.shields.io/npm/v/sui-multi-client.svg)](https://www.npmjs.com/package/sui-multi-client)
+[![npm downloads](https://img.shields.io/npm/dm/sui-multi-client.svg)](https://www.npmjs.com/package/sui-multi-client)
+[![CI](https://github.com/berk-turan/sui-multi-client/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/berk-turan/sui-multi-client/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/node-%3E%3D22-brightgreen)](https://nodejs.org/)
 
@@ -24,6 +26,20 @@ Use it when you want:
 
 ```bash
 npm install sui-multi-client @mysten/sui
+```
+
+```bash
+pnpm add sui-multi-client @mysten/sui
+```
+
+```bash
+yarn add sui-multi-client @mysten/sui
+```
+
+Already on `@mysten/sui` v3? Add only this package, and it uses the SDK you have:
+
+```bash
+npm install sui-multi-client
 ```
 
 `@mysten/sui` `^3.0.0` is a peer dependency. The package is ESM-only and needs Node.js 22 or later

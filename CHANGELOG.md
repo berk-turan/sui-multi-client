@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `MultiCoreClientOptions` is no longer exported. `MultiCoreClient` is still exported as the type
+  of `client.core`; create a `SuiMultiClient` rather than constructing it.
+- A test checks that `SuiMultiClient` keeps every method of `SuiGrpcClient` and that its Core API
+  routes every method both transports implement, so a new SDK method cannot go unrouted.
+
 ## [0.1.1] - 2026-12-06
 
 No code changes; this release brings the updated README to the npm package page.

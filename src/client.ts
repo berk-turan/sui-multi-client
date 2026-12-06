@@ -6,7 +6,13 @@ import type { TransactionPlugin } from "@mysten/sui/transactions";
 import { MultiCoreClient } from "./core.js";
 import { GRAPHQL_ENDPOINTS, GRPC_ENDPOINTS, isKnownNetwork } from "./endpoints.js";
 import { isFallbackError } from "./errors.js";
-import { ROUTED_METHODS, TRANSPORT_PREFERENCES, type SuiMultiClientOptions, type Transport } from "./types.js";
+import {
+  ROUTED_METHODS,
+  TRANSPORT_PREFERENCES,
+  type RoutedMethod,
+  type SuiMultiClientOptions,
+  type Transport,
+} from "./types.js";
 
 /** Rejects preferences and method names TypeScript would catch, for JavaScript callers. */
 function validatePreferences({ preference, methods }: SuiMultiClientOptions): void {
@@ -104,8 +110,8 @@ export class SuiMultiClient extends BaseClient {
   }
 
   /** The transports `method` tries, in order. */
-  transportOrder(...args: Parameters<MultiCoreClient["transportOrder"]>): Transport[] {
-    return this.core.transportOrder(...args);
+  transportOrder(method: RoutedMethod): Transport[] {
+    return this.core.transportOrder(method);
   }
 
   /**

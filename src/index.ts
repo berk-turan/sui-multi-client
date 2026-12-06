@@ -1,5 +1,5 @@
 export { SuiMultiClient } from "./client.js";
-export { MultiCoreClient, type MultiCoreClientOptions } from "./core.js";
+export { MultiCoreClient } from "./core.js";
 export { GRAPHQL_ENDPOINTS, GRPC_ENDPOINTS, type KnownNetwork } from "./endpoints.js";
 export {
   AllTransportsFailedError,

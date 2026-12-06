@@ -5,13 +5,14 @@ import { unwrapCursorOptions, wrapCursorFields } from "./cursors.js";
 import { AllTransportsFailedError, isNotFound, type FallbackContext, type TransportFailure } from "./errors.js";
 import type { FallbackEvent, RoutedMethod, Transport, TransportPreference } from "./types.js";
 
-/** Cursor fields of the object-list methods and of the ledger query methods. */
-const PAGE_REQUEST = ["cursor"] as const;
-const PAGE_RESPONSE = ["cursor"] as const;
+/** Cursor fields of the object-list methods: the same field in the request and the response. */
+const PAGE_CURSOR = ["cursor"] as const;
+/** Cursor fields of the ledger query methods, in the request and in the response. */
 const LEDGER_REQUEST = ["after", "before"] as const;
 const LEDGER_RESPONSE = ["startCursor", "endCursor"] as const;
 
-export interface MultiCoreClientOptions {
+/** Built by `SuiMultiClient`; not part of the public API. */
+interface MultiCoreClientOptions {
   base: BaseClient;
   network: SuiClientTypes.Network;
   transports: Record<Transport, CoreClient>;
@@ -25,8 +26,9 @@ export interface MultiCoreClientOptions {
 }
 
 /**
- * The Core API of `SuiMultiClient`: every method goes to the transport its preference names, and
- * moves to the other transport when the first fails with a fallback-eligible error.
+ * The Core API of `SuiMultiClient` (`client.core`): every method goes to the transport its
+ * preference names, and moves to the other transport when the first fails with a
+ * fallback-eligible error. Create a `SuiMultiClient` rather than this class.
  */
 export class MultiCoreClient extends CoreClient {
   readonly #transports: Record<Transport, CoreClient>;
@@ -69,13 +71,18 @@ export class MultiCoreClient extends CoreClient {
    * Runs `call` on each allowed transport in turn until one succeeds. An error that is not
    * fallback-eligible, or any error once `signal` is aborted, is rethrown as it is. When every
    * transport fails with an eligible error, throws `AllTransportsFailedError`.
+   *
+   * `route.order` replaces the method's transport order, and `route.canFallback` can forbid
+   * falling back after a failure.
    */
   async #route<T>(
     method: RoutedMethod,
     signal: AbortSignal | undefined,
     call: (client: CoreClient, transport: Transport) => Promise<T>,
-    { order = this.transportOrder(method), canFallback }: { order?: Transport[]; canFallback?: () => boolean } = {},
+    route: { order?: Transport[]; canFallback?: () => boolean } = {},
   ): Promise<T> {
+    const order = route.order ?? this.transportOrder(method);
+    const canFallback = route.canFallback ?? (() => true);
     const failures: TransportFailure[] = [];
 
     for (const [index, transport] of order.entries()) {
@@ -85,7 +92,7 @@ export class MultiCoreClient extends CoreClient {
         const next = order[index + 1];
         const eligible =
           !signal?.aborted &&
-          (canFallback?.() ?? true) &&
+          canFallback() &&
           this.#shouldFallback(error, { method, transport, fallbackOnNotFound: this.#fallbackOnNotFound });
 
         if (!eligible) throw error;
@@ -142,13 +149,13 @@ export class MultiCoreClient extends CoreClient {
   listOwnedObjects<Include extends SuiClientTypes.ObjectInclude = {}>(
     options: SuiClientTypes.ListOwnedObjectsOptions<Include>,
   ): Promise<SuiClientTypes.ListOwnedObjectsResponse<Include>> {
-    return this.#routePaged("listOwnedObjects", options, PAGE_REQUEST, PAGE_RESPONSE, (client, o) =>
+    return this.#routePaged("listOwnedObjects", options, PAGE_CURSOR, PAGE_CURSOR, (client, o) =>
       client.listOwnedObjects(o),
     );
   }
 
   listCoins(options: SuiClientTypes.ListCoinsOptions): Promise<SuiClientTypes.ListCoinsResponse> {
-    return this.#routePaged("listCoins", options, PAGE_REQUEST, PAGE_RESPONSE, (client, o) => client.listCoins(o));
+    return this.#routePaged("listCoins", options, PAGE_CURSOR, PAGE_CURSOR, (client, o) => client.listCoins(o));
   }
 
   getBalance(options: SuiClientTypes.GetBalanceOptions): Promise<SuiClientTypes.GetBalanceResponse> {
@@ -156,7 +163,7 @@ export class MultiCoreClient extends CoreClient {
   }
 
   listBalances(options: SuiClientTypes.ListBalancesOptions): Promise<SuiClientTypes.ListBalancesResponse> {
-    return this.#routePaged("listBalances", options, PAGE_REQUEST, PAGE_RESPONSE, (client, o) =>
+    return this.#routePaged("listBalances", options, PAGE_CURSOR, PAGE_CURSOR, (client, o) =>
       client.listBalances(o),
     );
   }
@@ -168,7 +175,7 @@ export class MultiCoreClient extends CoreClient {
   listDynamicFields<Include extends SuiClientTypes.DynamicFieldInclude = {}>(
     options: SuiClientTypes.ListDynamicFieldsOptions<Include>,
   ): Promise<SuiClientTypes.ListDynamicFieldsResponse<Include>> {
-    return this.#routePaged("listDynamicFields", options, PAGE_REQUEST, PAGE_RESPONSE, (client, o) =>
+    return this.#routePaged("listDynamicFields", options, PAGE_CURSOR, PAGE_CURSOR, (client, o) =>
       client.listDynamicFields(o),
     );
   }

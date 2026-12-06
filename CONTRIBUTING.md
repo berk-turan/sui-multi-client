@@ -4,7 +4,7 @@ Thanks for helping. Please read the [Code of Conduct](./CODE_OF_CONDUCT.md) firs
 
 ## Reporting bugs and asking for features
 
-Search the [issues](https://github.com/berk-turan/sui-graphql-grpc-adapter/issues) first, then
+Search the [issues](https://github.com/berk-turan/sui-multi-client/issues) first, then
 open one with the [bug report](./.github/ISSUE_TEMPLATE/bug_report.md) or
 [feature request](./.github/ISSUE_TEMPLATE/feature_request.md) template. For a bug, include the
 `sui-multi-client` and `@mysten/sui` versions, the network, and the smallest code that shows it.
@@ -15,8 +15,8 @@ Report security issues privately, as [SECURITY.md](./SECURITY.md) describes.
 You need Node.js 22 or later and Yarn 1.
 
 ```bash
-git clone https://github.com/berk-turan/sui-graphql-grpc-adapter.git
-cd sui-graphql-grpc-adapter
+git clone https://github.com/berk-turan/sui-multi-client.git
+cd sui-multi-client
 yarn install
 ```
 

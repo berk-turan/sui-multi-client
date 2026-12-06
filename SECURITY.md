@@ -19,7 +19,7 @@ Security vulnerabilities should be reported privately to prevent potential explo
 
 ### 2. Report the vulnerability
 
-Please report security vulnerabilities through [GitHub Security Advisories](https://github.com/berk-turan/sui-graphql-grpc-adapter/security/advisories/new) or by opening a private security issue.
+Please report security vulnerabilities through [GitHub Security Advisories](https://github.com/berk-turan/sui-multi-client/security/advisories/new) or by opening a private security issue.
 
 Include the following information:
 
@@ -118,7 +118,7 @@ Security updates will be:
 
 For security-related questions or concerns:
 
-- **Security Advisory**: [GitHub Security Advisories](https://github.com/berk-turan/sui-graphql-grpc-adapter/security/advisories)
+- **Security Advisory**: [GitHub Security Advisories](https://github.com/berk-turan/sui-multi-client/security/advisories)
 - **Issues**: Open a private security issue on GitHub (not public)
 
 ---

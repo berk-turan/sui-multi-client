@@ -23,5 +23,5 @@ First release, built on the `@mysten/sui` v3 Core API.
 - `onFallback` for logging and metrics, `AllTransportsFailedError` listing every failed attempt,
   and `checkTransports()` to confirm both transports serve the same chain.
 
-[Unreleased]: https://github.com/berk-turan/sui-graphql-grpc-adapter/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/berk-turan/sui-graphql-grpc-adapter/releases/tag/v0.1.0
+[Unreleased]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/berk-turan/sui-multi-client/releases/tag/v0.1.0

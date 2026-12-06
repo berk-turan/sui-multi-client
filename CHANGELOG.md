@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-06
+
+Calls no longer hang on a transport that never answers, and stop paying for a transport that is
+down.
+
 ### Added
 
 - `attemptTimeout` (default 30 seconds): an attempt that runs longer is aborted and the call falls
@@ -20,7 +25,6 @@ All notable changes to this project are documented here. The format follows
 
 - `transportOrder(method)` reflects transport health: a `*-first` method lists an unhealthy
   transport last.
-
 - `MultiCoreClientOptions` is no longer exported. `MultiCoreClient` is still exported as the type
   of `client.core`; create a `SuiMultiClient` rather than constructing it.
 - A test checks that `SuiMultiClient` keeps every method of `SuiGrpcClient` and that its Core API
@@ -56,6 +60,7 @@ First release, built on the `@mysten/sui` v3 Core API.
 - Runtime validation of `preference` and `methods`, with the valid values exported as
   `TRANSPORT_PREFERENCES` and `ROUTED_METHODS`.
 
-[Unreleased]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/berk-turan/sui-multi-client/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/berk-turan/sui-multi-client/releases/tag/v0.1.0

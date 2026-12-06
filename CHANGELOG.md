@@ -20,8 +20,11 @@ First release, built on the `@mysten/sui` v3 Core API.
   answers but never on errors about the request itself; replaceable with `shouldFallback`.
 - `fallbackOnNotFound`, so history a pruned fullnode no longer keeps is read from GraphQL.
 - Transport-prefixed page cursors that keep a page sequence on the transport that started it.
-- `onFallback` for logging and metrics, `AllTransportsFailedError` listing every failed attempt,
-  and `checkTransports()` to confirm both transports serve the same chain.
+- `onFallback` for logging and metrics (sync or async; its errors are ignored),
+  `AllTransportsFailedError` listing every failed attempt, and `checkTransports()` to confirm both
+  transports serve the same chain.
+- Runtime validation of `preference` and `methods`, with the valid values exported as
+  `TRANSPORT_PREFERENCES` and `ROUTED_METHODS`.
 
 [Unreleased]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/berk-turan/sui-multi-client/releases/tag/v0.1.0

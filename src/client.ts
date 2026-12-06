@@ -6,7 +6,25 @@ import type { TransactionPlugin } from "@mysten/sui/transactions";
 import { MultiCoreClient } from "./core.js";
 import { GRAPHQL_ENDPOINTS, GRPC_ENDPOINTS, isKnownNetwork } from "./endpoints.js";
 import { isFallbackError } from "./errors.js";
-import type { SuiMultiClientOptions, Transport } from "./types.js";
+import { ROUTED_METHODS, TRANSPORT_PREFERENCES, type SuiMultiClientOptions, type Transport } from "./types.js";
+
+/** Rejects preferences and method names TypeScript would catch, for JavaScript callers. */
+function validatePreferences({ preference, methods }: SuiMultiClientOptions): void {
+  const check = (value: unknown, where: string) => {
+    if (value !== undefined && !(TRANSPORT_PREFERENCES as readonly unknown[]).includes(value)) {
+      throw new TypeError(
+        `SuiMultiClient: ${where} is ${JSON.stringify(value)}; expected one of ${TRANSPORT_PREFERENCES.join(", ")}`,
+      );
+    }
+  };
+  check(preference, "preference");
+  for (const [method, value] of Object.entries(methods ?? {})) {
+    if (!(ROUTED_METHODS as readonly string[]).includes(method)) {
+      throw new TypeError(`SuiMultiClient: methods.${method} is not a routed method; expected one of ${ROUTED_METHODS.join(", ")}`);
+    }
+    check(value, `methods.${method}`);
+  }
+}
 
 function grpcClient(options: SuiMultiClientOptions): SuiGrpcClient {
   const { network, grpc, mvr, restrictedMoveCalls } = options;
@@ -42,6 +60,7 @@ export class SuiMultiClient extends BaseClient {
 
   constructor(options: SuiMultiClientOptions) {
     super({ network: options.network });
+    validatePreferences(options);
 
     this.#grpc = grpcClient(options);
     this.#graphql = graphqlClient(options);

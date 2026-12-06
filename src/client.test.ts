@@ -40,6 +40,25 @@ describe("construction", () => {
     expect(() => new SuiMultiClient({ network: "testnet", graphql: mainnet })).toThrow(/is for "mainnet"/);
   });
 
+  it("rejects invalid preferences and unknown method names", () => {
+    // Runtime checks for JavaScript callers; TypeScript already rejects these.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const loose = (options: any) => () => new SuiMultiClient({ network: "testnet", ...options });
+    expect(loose({ preference: "grpc_first" })).toThrow(/preference is "grpc_first"; expected one of/);
+    expect(loose({ methods: { getTransactions: "grpc-only" } })).toThrow(/methods\.getTransactions is not a routed method/);
+    expect(loose({ methods: { listEvents: "graphql" } })).toThrow(/methods\.listEvents is "graphql"/);
+  });
+
+  it("works with SDK extensions", async () => {
+    const { client, grpc } = setup();
+    vi.spyOn(grpc, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+    const extended = client.$extend({
+      name: "gas",
+      register: (base) => ({ price: async () => (await base.core.getReferenceGasPrice()).referenceGasPrice }),
+    });
+    await expect(extended.gas.price()).resolves.toBe("1000");
+  });
+
   it("orders transports by method preference", () => {
     const { client } = setup({ preference: "graphql-first", methods: { listEvents: "grpc-only" } });
     expect(client.transportOrder("getTransaction")).toEqual(["graphql", "grpc"]);
@@ -184,6 +203,26 @@ describe("fallback", () => {
       transport: "grpc",
       fallbackOnNotFound: true,
     });
+  });
+
+  it("ignores a rejecting async onFallback without an unhandled rejection", async () => {
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const { client, grpc, graphql } = setup({
+        onFallback: async () => {
+          throw new Error("listener");
+        },
+      });
+      vi.spyOn(grpc, "getReferenceGasPrice").mockRejectedValue(unavailable());
+      vi.spyOn(graphql, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+
+      await expect(client.getReferenceGasPrice()).resolves.toEqual({ referenceGasPrice: "1000" });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
   });
 
   it("ignores a throwing onFallback", async () => {

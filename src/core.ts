@@ -19,7 +19,7 @@ export interface MultiCoreClientOptions {
   methods: Partial<Record<RoutedMethod, TransportPreference>>;
   fallbackOnNotFound: boolean;
   shouldFallback: (error: unknown, context: FallbackContext) => boolean;
-  onFallback: ((event: FallbackEvent) => void) | undefined;
+  onFallback: ((event: FallbackEvent) => unknown) | undefined;
   mvr?: SuiClientTypes.MvrOptions;
   restrictedMoveCalls?: readonly string[];
 }
@@ -122,10 +122,12 @@ export class MultiCoreClient extends CoreClient {
   }
 
   #notify(event: FallbackEvent): void {
+    // A failing listener must not change the result of the call, nor leave an unhandled rejection.
     try {
-      this.#onFallback?.(event);
+      const result: unknown = this.#onFallback?.(event);
+      if (result instanceof Promise) result.catch(() => {});
     } catch {
-      // A failing listener must not change the result of the call.
+      // Ignored, as above.
     }
   }
 

@@ -58,6 +58,35 @@ test/
 5. Use [Conventional Commits](https://www.conventionalcommits.org/) for messages, such as
    `fix(core): keep TransactionError when no transport has the transaction`.
 
+## Releasing
+
+Maintainers only. `main` is protected, so the version bump goes through a pull request.
+
+1. On a branch, move the `[Unreleased]` entries in [CHANGELOG.md](./CHANGELOG.md) under the new
+   version with today's date, and set `version` in `package.json`. Merge the pull request.
+2. Tag the merge commit on `main` and push the tag:
+
+   ```bash
+   git checkout main && git pull
+   git tag v0.2.0 && git push origin v0.2.0
+   ```
+
+3. The [release workflow](./.github/workflows/release.yml) checks the tag against `package.json`,
+   runs lint, typecheck, tests and the build, **stages** the version on npm through trusted
+   publishing, and creates the GitHub release.
+4. Approve the staged version with 2FA; it is not public until then. The workflow run's summary
+   repeats these commands:
+
+   ```bash
+   npm stage list sui-multi-client
+   npm stage approve <stage-id>
+   ```
+
+   Or approve it on npmjs.com under Staged Packages. Then check
+   `npm view sui-multi-client dist-tags`.
+
+Rerunning the workflow for a version already on npm skips staging and only creates the release.
+
 ## Code style
 
 - TypeScript strict mode; no `any` outside the few marked places that reach SDK internals.

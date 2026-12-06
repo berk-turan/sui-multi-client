@@ -1,12 +1,17 @@
 name: Release
 
-# Publishes to npm when a version tag such as v0.1.0 is pushed, using npm trusted publishing
-# (OIDC): no npm token is stored in this repository. npm adds provenance automatically.
+# Stages a new npm version when a version tag such as v0.1.0 is pushed, using npm trusted
+# publishing (OIDC): no npm token is stored in this repository, and npm adds provenance.
+#
+# The version is staged, not published: it goes live only after a maintainer approves it with
+# 2FA, on npmjs.com (Staged Packages) or with `npm stage list sui-multi-client` and
+# `npm stage approve <stage-id>`. CI cannot approve, so a leaked GitHub token or a compromised
+# run cannot put a version on npm by itself.
 #
 # One-time setup on npmjs.com: package settings → Trusted publishing → GitHub Actions, with
 # organization or user `berk-turan`, repository `sui-multi-client`, workflow filename
-# `release.yml`. The package has to exist first, so the very first version is published by hand;
-# this workflow skips publishing a version that is already on npm and only creates its release.
+# `release.yml`; stage publish is always allowed. A version already on npm is not staged again,
+# so rerunning the workflow only creates the GitHub release.
 
 on:
   push:
@@ -45,8 +50,22 @@ jobs:
           fi
 
       # prepublishOnly runs lint, typecheck, unit tests and the build.
-      - if: steps.version.outputs.published != 'true'
-        run: npm publish
+      - name: Stage the npm version
+        if: steps.version.outputs.published != 'true'
+        run: |
+          npm stage publish .
+          {
+            echo "### npm: approve to publish"
+            echo
+            echo "\`$(node -p 'require("./package.json").name')@${GITHUB_REF_NAME#v}\` is staged. It goes live after you approve it with 2FA:"
+            echo
+            echo '```bash'
+            echo "npm stage list $(node -p 'require("./package.json").name')"
+            echo 'npm stage approve <stage-id>'
+            echo '```'
+            echo
+            echo "or on npmjs.com, under Staged Packages."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create the GitHub release
         run: |

@@ -19,7 +19,7 @@ Security vulnerabilities should be reported privately to prevent potential explo
 
 ### 2. Report the vulnerability
 
-Please report security vulnerabilities through [GitHub Security Advisories](https://github.com/berk-turan/sui-multi-client/security/advisories/new) or by opening a private security issue.
+Please report security vulnerabilities through [GitHub Security Advisories](https://github.com/berk-turan/sui-graphql-grpc-adapter/security/advisories/new) or by opening a private security issue.
 
 Include the following information:
 
@@ -92,8 +92,7 @@ npm audit fix
 
 We regularly audit our dependencies:
 
-- `@mysten/sui`: Official Sui SDK (maintained by Mysten Labs)
-- `@mysten/graphql-transport`: Official GraphQL transport (maintained by Mysten Labs)
+- `@mysten/sui` (peer dependency): the official Sui SDK, maintained by Mysten Labs. This package has no runtime dependencies of its own.
 
 To check for known vulnerabilities:
 
@@ -119,7 +118,7 @@ Security updates will be:
 
 For security-related questions or concerns:
 
-- **Security Advisory**: [GitHub Security Advisories](https://github.com/berk-turan/sui-multi-client/security/advisories)
+- **Security Advisory**: [GitHub Security Advisories](https://github.com/berk-turan/sui-graphql-grpc-adapter/security/advisories)
 - **Issues**: Open a private security issue on GitHub (not public)
 
 ---

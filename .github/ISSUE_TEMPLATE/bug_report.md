@@ -41,7 +41,8 @@ Paste the error message or stack trace here
 ## Environment
 
 - **Package Version**: [e.g., 0.1.0]
-- **Node.js Version**: [e.g., 18.17.0]
+- **@mysten/sui Version**: [e.g., 3.1.1]
+- **Node.js Version**: [e.g., 22.12.0]
 - **npm/yarn/pnpm Version**: [e.g., 9.5.0]
 - **Operating System**: [e.g., macOS 13.5, Linux Ubuntu 22.04, Windows 11]
 - **Network**: [e.g., mainnet, testnet, devnet]

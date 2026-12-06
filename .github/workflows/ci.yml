@@ -38,3 +38,6 @@ jobs:
           cache: yarn
       - run: yarn install --frozen-lockfile
       - run: yarn test:integration
+        env:
+          # Optional: a funded throwaway testnet key enables the execution tests.
+          SUI_TESTNET_SECRET_KEY: ${{ secrets.SUI_TESTNET_SECRET_KEY }}

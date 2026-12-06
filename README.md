@@ -179,11 +179,10 @@ Unprefixed cursors are passed through to the preferred transport as they are.
 
 ## Transactions
 
-- **Execution** falls back like any other call. Sending the same signed bytes twice is safe: they
-  have one digest, and the network executes a transaction at most once. When the first attempt
-  timed out after the transaction reached the network, the second may return the same effects or
-  an error saying the transaction is already executed. Use `executeTransaction: "grpc-only"` if
-  you would rather handle every failure yourself.
+- **Execution** falls back like any other call. Sending the same signed bytes again is safe: a
+  transaction has one digest and the network executes it at most once, so a resend, over either
+  transport, returns the same digest and effects instead of executing twice. Use
+  `executeTransaction: "grpc-only"` if you would rather handle every failure yourself.
 - **Resolution** (`resolveTransactionPlugin`: gas, object versions, input types) falls back only
   until the resolver has passed control to the next build step. An error after that comes from a
   later step and is rethrown as it is.

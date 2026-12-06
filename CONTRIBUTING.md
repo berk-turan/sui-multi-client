@@ -28,6 +28,10 @@ yarn install
 | `yarn test:integration` | Tests against the public Sui testnet (needs network) |
 | `yarn build`            | Compiles `src/` to `dist/`                           |
 
+`yarn test:integration` also signs and executes small self-transfers when
+`SUI_TESTNET_SECRET_KEY` holds a funded testnet key (`suiprivkey…`); without it those tests are
+skipped. Use a throwaway key: fund it from the [testnet faucet](https://faucet.sui.io).
+
 ### Layout
 
 ```

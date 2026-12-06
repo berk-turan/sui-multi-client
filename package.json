@@ -1,6 +1,6 @@
 {
   "name": "sui-multi-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A Sui Core API client that uses gRPC and GraphQL together and falls back from one to the other when a transport fails",
   "type": "module",
   "exports": {

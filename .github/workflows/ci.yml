@@ -24,6 +24,9 @@ jobs:
       - run: yarn typecheck
       - run: yarn test
       - run: yarn build
+      # The version in package.json needs a CHANGELOG section: the release notes are built from it.
+      - name: Check the CHANGELOG has release notes for this version
+        run: node scripts/release-notes.mjs "$(node -p 'require("./package.json").version')" > /dev/null
 
   integration:
     name: Testnet integration

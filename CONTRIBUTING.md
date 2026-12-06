@@ -76,7 +76,9 @@ Maintainers only. `main` is protected, so the version bump goes through a pull r
 
 3. The [release workflow](./.github/workflows/release.yml) checks the tag against `package.json`,
    runs lint, typecheck, tests and the build, **stages** the version on npm through trusted
-   publishing, and creates the GitHub release.
+   publishing, and creates the GitHub release. Its notes are the version's CHANGELOG section,
+   with links to npm and the full diff; preview them with `node scripts/release-notes.mjs 0.2.0`.
+   A version without a CHANGELOG section fails before it is staged.
 4. Approve the staged version with 2FA; it is not public until then. The workflow run's summary
    repeats these commands:
 
@@ -88,7 +90,8 @@ Maintainers only. `main` is protected, so the version bump goes through a pull r
    Or approve it on npmjs.com under Staged Packages. Then check
    `npm view sui-multi-client dist-tags`.
 
-Rerunning the workflow for a version already on npm skips staging and only creates the release.
+Rerunning the workflow for a version already on npm skips staging and only creates the release,
+or updates its notes from the CHANGELOG.
 
 ## Code style
 

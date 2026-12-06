@@ -8,6 +8,9 @@ name: Release
 # `npm stage approve <stage-id>`. CI cannot approve, so a leaked GitHub token or a compromised
 # run cannot put a version on npm by itself.
 #
+# The GitHub release notes are the version's section of CHANGELOG.md (scripts/release-notes.mjs).
+# A version without a section fails before anything is staged.
+#
 # One-time setup on npmjs.com: package settings → Trusted publishing → GitHub Actions, with
 # organization or user `berk-turan`, repository `sui-multi-client`, workflow filename
 # `release.yml`; stage publish is always allowed. A version already on npm is not staged again,
@@ -49,6 +52,9 @@ jobs:
             echo "published=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Build the release notes from CHANGELOG.md
+        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+
       # prepublishOnly runs lint, typecheck, unit tests and the build.
       - name: Stage the npm version
         if: steps.version.outputs.published != 'true'
@@ -70,10 +76,11 @@ jobs:
       - name: Create the GitHub release
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists"
+            echo "Release $GITHUB_REF_NAME already exists; updating its notes"
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
           else
             gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" \
-              --notes "See [CHANGELOG.md](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
+              --notes-file "$RUNNER_TEMP/release-notes.md"
           fi
         env:
           GH_TOKEN: ${{ github.token }}

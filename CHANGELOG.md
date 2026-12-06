@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
+No code changes; this release brings the updated README to the npm package page.
+
+### Changed
+
+- README: npm downloads and CI badges, and install commands for pnpm and yarn.
+- Releases are staged on npm through trusted publishing and go live after a maintainer approves
+  them with 2FA.
+
 ## [0.1.0] - 2026-12-06
 
 First release, built on the `@mysten/sui` v3 Core API.
@@ -26,5 +36,6 @@ First release, built on the `@mysten/sui` v3 Core API.
 - Runtime validation of `preference` and `methods`, with the valid values exported as
   `TRANSPORT_PREFERENCES` and `ROUTED_METHODS`.
 
-[Unreleased]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/berk-turan/sui-multi-client/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/berk-turan/sui-multi-client/releases/tag/v0.1.0

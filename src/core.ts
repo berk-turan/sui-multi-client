@@ -2,7 +2,15 @@ import { CoreClient, type BaseClient, type SuiClientTypes } from "@mysten/sui/cl
 import type { TransactionPlugin } from "@mysten/sui/transactions";
 
 import { unwrapCursorOptions, wrapCursorFields } from "./cursors.js";
-import { AllTransportsFailedError, isNotFound, type FallbackContext, type TransportFailure } from "./errors.js";
+import {
+  AllTransportsFailedError,
+  AttemptTimeoutError,
+  isNotFound,
+  type FallbackContext,
+  type TransportFailure,
+} from "./errors.js";
+import type { HealthTracker } from "./health.js";
+import { notify } from "./listener.js";
 import type { FallbackEvent, RoutedMethod, Transport, TransportPreference } from "./types.js";
 
 /** Cursor fields of the object-list methods: the same field in the request and the response. */
@@ -19,6 +27,8 @@ interface MultiCoreClientOptions {
   preference: TransportPreference;
   methods: Partial<Record<RoutedMethod, TransportPreference>>;
   fallbackOnNotFound: boolean;
+  attemptTimeout: number | false;
+  health: HealthTracker;
   shouldFallback: (error: unknown, context: FallbackContext) => boolean;
   onFallback: ((event: FallbackEvent) => unknown) | undefined;
   mvr?: SuiClientTypes.MvrOptions;
@@ -35,6 +45,8 @@ export class MultiCoreClient extends CoreClient {
   readonly #preference: TransportPreference;
   readonly #methods: Partial<Record<RoutedMethod, TransportPreference>>;
   readonly #fallbackOnNotFound: boolean;
+  readonly #attemptTimeout: number | false;
+  readonly #health: HealthTracker;
   readonly #shouldFallback: MultiCoreClientOptions["shouldFallback"];
   readonly #onFallback: MultiCoreClientOptions["onFallback"];
 
@@ -49,17 +61,22 @@ export class MultiCoreClient extends CoreClient {
     this.#preference = options.preference;
     this.#methods = options.methods;
     this.#fallbackOnNotFound = options.fallbackOnNotFound;
+    this.#attemptTimeout = options.attemptTimeout;
+    this.#health = options.health;
     this.#shouldFallback = options.shouldFallback;
     this.#onFallback = options.onFallback;
   }
 
-  /** The transports `method` may use, in the order it tries them. */
+  /**
+   * The transports `method` may use, in the order it tries them right now: a `*-first` method
+   * tries an unhealthy transport last while its cooldown lasts.
+   */
   transportOrder(method: RoutedMethod): Transport[] {
     switch (this.#methods[method] ?? this.#preference) {
       case "grpc-first":
-        return ["grpc", "graphql"];
+        return this.#byHealth("grpc", "graphql");
       case "graphql-first":
-        return ["graphql", "grpc"];
+        return this.#byHealth("graphql", "grpc");
       case "grpc-only":
         return ["grpc"];
       case "graphql-only":
@@ -67,27 +84,36 @@ export class MultiCoreClient extends CoreClient {
     }
   }
 
+  #byHealth(preferred: Transport, other: Transport): Transport[] {
+    const demote = !this.#health.isAvailable(preferred) && this.#health.isAvailable(other);
+    return demote ? [other, preferred] : [preferred, other];
+  }
+
   /**
    * Runs `call` on each allowed transport in turn until one succeeds. An error that is not
    * fallback-eligible, or any error once `signal` is aborted, is rethrown as it is. When every
    * transport fails with an eligible error, throws `AllTransportsFailedError`.
    *
-   * `route.order` replaces the method's transport order, and `route.canFallback` can forbid
-   * falling back after a failure.
+   * `call` gets the signal to pass on to the transport: the caller's, combined with the attempt
+   * timeout. `route.order` replaces the method's transport order, `route.canFallback` can forbid
+   * falling back after a failure, and `route.timeout: false` turns the attempt timeout off.
    */
   async #route<T>(
     method: RoutedMethod,
     signal: AbortSignal | undefined,
-    call: (client: CoreClient, transport: Transport) => Promise<T>,
-    route: { order?: Transport[]; canFallback?: () => boolean } = {},
+    call: (client: CoreClient, signal: AbortSignal | undefined, transport: Transport) => Promise<T>,
+    route: { order?: Transport[]; canFallback?: () => boolean; timeout?: false } = {},
   ): Promise<T> {
     const order = route.order ?? this.transportOrder(method);
     const canFallback = route.canFallback ?? (() => true);
+    const timeout = route.timeout ?? this.#attemptTimeout;
     const failures: TransportFailure[] = [];
 
     for (const [index, transport] of order.entries()) {
       try {
-        return await call(this.#transports[transport], transport);
+        const result = await this.#attempt(method, transport, signal, timeout, call);
+        this.#health.recordSuccess(transport);
+        return result;
       } catch (error) {
         const next = order[index + 1];
         const eligible =
@@ -96,9 +122,11 @@ export class MultiCoreClient extends CoreClient {
           this.#shouldFallback(error, { method, transport, fallbackOnNotFound: this.#fallbackOnNotFound });
 
         if (!eligible) throw error;
+        // "Not found" says nothing about the transport's health.
+        if (!isNotFound(error)) this.#health.recordFailure(transport, error);
         failures.push({ transport, error });
         if (next === undefined) break;
-        this.#notify({ method, from: transport, to: next, error });
+        notify(this.#onFallback, { method, from: transport, to: next, error });
       }
     }
 
@@ -107,6 +135,43 @@ export class MultiCoreClient extends CoreClient {
     // keep getting the SDK's own `TransactionError`.
     if (failures.length === 1 || failures.every(({ error }) => isNotFound(error))) throw failures.at(-1)!.error;
     throw new AllTransportsFailedError(method, failures);
+  }
+
+  /**
+   * One attempt on one transport. With a timeout, the attempt fails with `AttemptTimeoutError`
+   * when it runs too long, and the transport's request is aborted; the caller's signal still
+   * aborts it too.
+   */
+  async #attempt<T>(
+    method: RoutedMethod,
+    transport: Transport,
+    signal: AbortSignal | undefined,
+    timeout: number | false,
+    call: (client: CoreClient, signal: AbortSignal | undefined, transport: Transport) => Promise<T>,
+  ): Promise<T> {
+    const client = this.#transports[transport];
+    if (timeout === false) return call(client, signal, transport);
+
+    const controller = new AbortController();
+    const abort = () => controller.abort(signal?.reason);
+    if (signal?.aborted) abort();
+    signal?.addEventListener("abort", abort, { once: true });
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new AttemptTimeoutError(method, transport, timeout);
+        reject(error);
+        controller.abort(error);
+      }, timeout);
+    });
+
+    try {
+      return await Promise.race([call(client, controller.signal, transport), timedOut]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    }
   }
 
   /** Routes a paginated call, keeping a page sequence on the transport that started it. */
@@ -123,19 +188,11 @@ export class MultiCoreClient extends CoreClient {
     return this.#route(
       method,
       options.signal,
-      async (client, transport) => wrapCursorFields(transport, await call(client, unwrapped), responseFields),
+      async (client, signal, transport) =>
+        wrapCursorFields(transport, await call(client, { ...unwrapped, signal }), responseFields),
+      // A page sequence must stay on its transport, whatever its health.
       { order },
     );
-  }
-
-  #notify(event: FallbackEvent): void {
-    // A failing listener must not change the result of the call, nor leave an unhandled rejection.
-    try {
-      const result: unknown = this.#onFallback?.(event);
-      if (result instanceof Promise) result.catch(() => {});
-    } catch {
-      // Ignored, as above.
-    }
   }
 
   // Objects and coins
@@ -143,7 +200,7 @@ export class MultiCoreClient extends CoreClient {
   getObjects<Include extends SuiClientTypes.ObjectInclude = {}>(
     options: SuiClientTypes.GetObjectsOptions<Include>,
   ): Promise<SuiClientTypes.GetObjectsResponse<Include>> {
-    return this.#route("getObjects", options.signal, (client) => client.getObjects(options));
+    return this.#route("getObjects", options.signal, (client, signal) => client.getObjects({ ...options, signal }));
   }
 
   listOwnedObjects<Include extends SuiClientTypes.ObjectInclude = {}>(
@@ -159,7 +216,7 @@ export class MultiCoreClient extends CoreClient {
   }
 
   getBalance(options: SuiClientTypes.GetBalanceOptions): Promise<SuiClientTypes.GetBalanceResponse> {
-    return this.#route("getBalance", options.signal, (client) => client.getBalance(options));
+    return this.#route("getBalance", options.signal, (client, signal) => client.getBalance({ ...options, signal }));
   }
 
   listBalances(options: SuiClientTypes.ListBalancesOptions): Promise<SuiClientTypes.ListBalancesResponse> {
@@ -169,7 +226,9 @@ export class MultiCoreClient extends CoreClient {
   }
 
   getCoinMetadata(options: SuiClientTypes.GetCoinMetadataOptions): Promise<SuiClientTypes.GetCoinMetadataResponse> {
-    return this.#route("getCoinMetadata", options.signal, (client) => client.getCoinMetadata(options));
+    return this.#route("getCoinMetadata", options.signal, (client, signal) =>
+      client.getCoinMetadata({ ...options, signal }),
+    );
   }
 
   listDynamicFields<Include extends SuiClientTypes.DynamicFieldInclude = {}>(
@@ -185,7 +244,9 @@ export class MultiCoreClient extends CoreClient {
   getTransaction<Include extends SuiClientTypes.TransactionInclude = {}>(
     options: SuiClientTypes.GetTransactionOptions<Include>,
   ): Promise<SuiClientTypes.TransactionResult<Include>> {
-    return this.#route("getTransaction", options.signal, (client) => client.getTransaction(options));
+    return this.#route("getTransaction", options.signal, (client, signal) =>
+      client.getTransaction({ ...options, signal }),
+    );
   }
 
   /**
@@ -195,13 +256,17 @@ export class MultiCoreClient extends CoreClient {
   executeTransaction<Include extends SuiClientTypes.TransactionInclude = {}>(
     options: SuiClientTypes.ExecuteTransactionOptions<Include>,
   ): Promise<SuiClientTypes.TransactionResult<Include>> {
-    return this.#route("executeTransaction", options.signal, (client) => client.executeTransaction(options));
+    return this.#route("executeTransaction", options.signal, (client, signal) =>
+      client.executeTransaction({ ...options, signal }),
+    );
   }
 
   simulateTransaction<Include extends SuiClientTypes.SimulateTransactionInclude = {}>(
     options: SuiClientTypes.SimulateTransactionOptions<Include>,
   ): Promise<SuiClientTypes.SimulateTransactionResult<Include>> {
-    return this.#route("simulateTransaction", options.signal, (client) => client.simulateTransaction(options));
+    return this.#route("simulateTransaction", options.signal, (client, signal) =>
+      client.simulateTransaction({ ...options, signal }),
+    );
   }
 
   listTransactions<Include extends SuiClientTypes.TransactionInclude = {}>(
@@ -241,7 +306,7 @@ export class MultiCoreClient extends CoreClient {
         "resolveTransactionPlugin",
         undefined,
         (client) => client.resolveTransactionPlugin()(transactionData, options, handOver),
-        { canFallback: () => !handedOver },
+        { canFallback: () => !handedOver, timeout: false },
       );
     };
   }
@@ -251,46 +316,60 @@ export class MultiCoreClient extends CoreClient {
   getReferenceGasPrice(
     options?: SuiClientTypes.GetReferenceGasPriceOptions,
   ): Promise<SuiClientTypes.GetReferenceGasPriceResponse> {
-    return this.#route("getReferenceGasPrice", options?.signal, (client) => client.getReferenceGasPrice(options));
+    return this.#route("getReferenceGasPrice", options?.signal, (client, signal) =>
+      client.getReferenceGasPrice({ ...options, signal }),
+    );
   }
 
   getCurrentSystemState(
     options?: SuiClientTypes.GetCurrentSystemStateOptions,
   ): Promise<SuiClientTypes.GetCurrentSystemStateResponse> {
-    return this.#route("getCurrentSystemState", options?.signal, (client) => client.getCurrentSystemState(options));
+    return this.#route("getCurrentSystemState", options?.signal, (client, signal) =>
+      client.getCurrentSystemState({ ...options, signal }),
+    );
   }
 
   getProtocolConfig(options?: SuiClientTypes.GetProtocolConfigOptions): Promise<SuiClientTypes.GetProtocolConfigResponse> {
-    return this.#route("getProtocolConfig", options?.signal, (client) => client.getProtocolConfig(options));
+    return this.#route("getProtocolConfig", options?.signal, (client, signal) =>
+      client.getProtocolConfig({ ...options, signal }),
+    );
   }
 
   getChainIdentifier(
     options?: SuiClientTypes.GetChainIdentifierOptions,
   ): Promise<SuiClientTypes.GetChainIdentifierResponse> {
-    return this.#route("getChainIdentifier", options?.signal, (client) => client.getChainIdentifier(options));
+    return this.#route("getChainIdentifier", options?.signal, (client, signal) =>
+      client.getChainIdentifier({ ...options, signal }),
+    );
   }
 
   // Move, signatures and names
 
   getMoveFunction(options: SuiClientTypes.GetMoveFunctionOptions): Promise<SuiClientTypes.GetMoveFunctionResponse> {
-    return this.#route("getMoveFunction", options.signal, (client) => client.getMoveFunction(options));
+    return this.#route("getMoveFunction", options.signal, (client, signal) =>
+      client.getMoveFunction({ ...options, signal }),
+    );
   }
 
   verifySignature(options: SuiClientTypes.VerifySignatureOptions): Promise<SuiClientTypes.VerifySignatureResponse> {
-    return this.#route("verifySignature", options.signal, (client) => client.verifySignature(options));
+    return this.#route("verifySignature", options.signal, (client, signal) =>
+      client.verifySignature({ ...options, signal }),
+    );
   }
 
   defaultNameServiceName(
     options: SuiClientTypes.DefaultNameServiceNameOptions,
   ): Promise<SuiClientTypes.DefaultNameServiceNameResponse> {
-    return this.#route("defaultNameServiceName", options.signal, (client) => client.defaultNameServiceName(options));
+    return this.#route("defaultNameServiceName", options.signal, (client, signal) =>
+      client.defaultNameServiceName({ ...options, signal }),
+    );
   }
 
   resolveNameServiceAddress(
     options: SuiClientTypes.ResolveNameServiceAddressOptions,
   ): Promise<SuiClientTypes.ResolveNameServiceAddressResponse> {
-    return this.#route("resolveNameServiceAddress", options.signal, (client) =>
-      client.resolveNameServiceAddress(options),
+    return this.#route("resolveNameServiceAddress", options.signal, (client, signal) =>
+      client.resolveNameServiceAddress({ ...options, signal }),
     );
   }
 

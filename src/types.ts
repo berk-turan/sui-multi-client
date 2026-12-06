@@ -54,6 +54,35 @@ export interface FallbackEvent {
   error: unknown;
 }
 
+/** Reported to `onHealthChange` when a transport becomes unhealthy and when it recovers. */
+export interface HealthChangeEvent {
+  transport: Transport;
+  healthy: boolean;
+  /** The failure that made the transport unhealthy; absent when it recovers. */
+  error?: unknown;
+}
+
+/** A transport's health, as `SuiMultiClient.health()` reports it. */
+export interface TransportHealth {
+  /** False once `failureThreshold` calls in a row failed, until a call succeeds again. */
+  healthy: boolean;
+  /** Transport failures since the last success. */
+  consecutiveFailures: number;
+  /**
+   * When an unhealthy transport is tried first again, in milliseconds since the Unix epoch;
+   * `null` while it is healthy.
+   */
+  retryAt: number | null;
+}
+
+/** When a transport counts as unhealthy, and for how long it is tried last. */
+export interface CircuitBreakerOptions {
+  /** Transport failures in a row that make a transport unhealthy. Defaults to 3. */
+  failureThreshold?: number;
+  /** How long an unhealthy transport is tried last, in milliseconds. Defaults to 30 000. */
+  cooldown?: number;
+}
+
 export interface SuiMultiClientOptions {
   /** The network both transports serve. Known networks get default endpoints. */
   network: SuiClientTypes.Network;
@@ -77,6 +106,21 @@ export interface SuiMultiClientOptions {
    * `true`; it costs one extra request whenever the answer really is "not found".
    */
   fallbackOnNotFound?: boolean;
+  /**
+   * How long one attempt on one transport may take, in milliseconds, before it is abandoned and
+   * the call moves on as if the transport had failed. Defaults to 30 000; `false` turns it off.
+   * Transaction resolution (`Transaction.build`) is never timed out, because an abandoned
+   * resolver could still change the transaction.
+   */
+  attemptTimeout?: number | false;
+  /**
+   * Tries a transport last for a while after it failed several calls in a row, so calls stop
+   * paying for its failures. Defaults to 3 failures and a 30-second cooldown; `false` turns it off.
+   * `*-only` preferences and pinned cursors are not affected.
+   */
+  circuitBreaker?: CircuitBreakerOptions | false;
+  /** Called when a transport becomes unhealthy and when it recovers. Errors it throws are ignored. */
+  onHealthChange?: (event: HealthChangeEvent) => unknown;
   /** Decides whether an error moves the call to the other transport. Defaults to `isFallbackError`. */
   shouldFallback?: (error: unknown, context: FallbackContext) => boolean;
   /**

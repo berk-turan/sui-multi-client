@@ -147,6 +147,7 @@ The default policy, exported as `isFallbackError`, falls back when the failure i
 | gRPC `OUT_OF_RANGE`: pruned history                                                                | Failed simulations, Move aborts                        |
 | GraphQL errors the SDK marks retryable (`Unavailable`, `RateLimited`, `ServerError`)               | GraphQL validation and other non-retryable errors     |
 | `fetch` failures before any response                                                               | Any error once the call's `signal` is aborted          |
+| `AttemptTimeoutError`: the attempt ran longer than `attemptTimeout`                                |                                                        |
 | `TransactionError` with reason `notFound`, while `fallbackOnNotFound` is on                        |                                                        |
 
 SDK errors that wrap a transport failure, such as the `SimulationError` the gRPC transaction
@@ -192,6 +193,47 @@ const client = new SuiMultiClient({
 
 `context` holds `method`, the failed `transport` and `fallbackOnNotFound`. `onFallback` runs before
 each fallback and may be async; whatever it throws or rejects with is ignored.
+
+## Timeouts
+
+The SDK sets no timeout of its own, so an endpoint that accepts connections but never answers
+would hold a call forever, and it would never fall back. `attemptTimeout` (30 seconds by default)
+caps each attempt: when it elapses, the attempt's request is aborted and the call moves on with an
+`AttemptTimeoutError`, as for any other transport failure.
+
+```ts
+const client = new SuiMultiClient({ network: "mainnet", attemptTimeout: 10_000 });
+```
+
+The timeout is per attempt, so a call that falls back can take up to twice as long. Your own
+`signal` still aborts the whole call at any time, without falling back. Transaction resolution in
+`Transaction.build` is never timed out: an abandoned resolver could still change the transaction
+while the other transport resolves it. `attemptTimeout: false` turns timeouts off.
+
+## Unhealthy transports
+
+Without help, every call to a transport that is down pays for its failure, or for its whole
+timeout, before falling back. The circuit breaker avoids that: after `failureThreshold` failures in
+a row (3 by default), a transport is **unhealthy**, and `*-first` methods try it last for
+`cooldown` milliseconds (30 000 by default). After the cooldown it is tried first again: a success
+makes it healthy, a failure restarts the cooldown.
+
+```ts
+const client = new SuiMultiClient({
+  network: "mainnet",
+  circuitBreaker: { failureThreshold: 5, cooldown: 60_000 },
+  onHealthChange: ({ transport, healthy }) => console.warn(`${transport} is ${healthy ? "back" : "down"}`),
+});
+
+client.health();
+// { grpc: { healthy: false, consecutiveFailures: 5, retryAt: 1767000000000 },
+//   graphql: { healthy: true, consecutiveFailures: 0, retryAt: null } }
+```
+
+Only failures that make a call fall back count; "not found" answers and errors about the request
+do not. `*-only` preferences and pinned page cursors keep their transport whatever its health, and
+an unhealthy transport is still tried when the other one fails too. `circuitBreaker: false` keeps
+the order fixed; `health()` still counts failures.
 
 ## Pagination
 
@@ -265,11 +307,13 @@ The client does not hide them; they show up depending on which transport answers
 | -------------------------- | -------------------------------------------------------------------------- |
 | `SuiMultiClient`           | The client. Same Core API methods as `SuiGrpcClient`, plus the below.      |
 | `client.grpc`, `client.graphql` | The inner clients.                                                    |
-| `client.transportOrder(method)` | The transports a method tries, in order.                              |
+| `client.transportOrder(method)` | The transports a method tries right now, in order.                    |
+| `client.health()`          | Each transport's health: `healthy`, `consecutiveFailures`, `retryAt`.     |
 | `client.checkTransports()` | Checks both transports serve the same chain; returns its identifier.      |
 | `MultiCoreClient`          | The routing Core API client, `client.core`.                               |
 | `isFallbackError`          | The default fallback policy.                                              |
 | `AllTransportsFailedError` | Every allowed transport failed. `failures`, `method`, `cause`.            |
+| `AttemptTimeoutError`      | An attempt ran longer than `attemptTimeout`. `method`, `transport`, `timeout`. |
 | `MixedCursorError`         | One request carried cursors from both transports.                         |
 | `GRPC_ENDPOINTS`, `GRAPHQL_ENDPOINTS` | The default endpoints per network.                             |
 | `TRANSPORT_PREFERENCES`, `ROUTED_METHODS` | The valid `preference` values and `methods` keys.          |
@@ -284,6 +328,9 @@ The client does not hide them; they show up depending on which transport answers
 | `preference`          | `TransportPreference`                      | `"grpc-first"`                |
 | `methods`             | `Partial<Record<RoutedMethod, TransportPreference>>` | `{}`                |
 | `fallbackOnNotFound`  | `boolean`                                  | `true`                        |
+| `attemptTimeout`      | `number \| false` (milliseconds)           | `30_000`                      |
+| `circuitBreaker`      | `{ failureThreshold?, cooldown? } \| false` | `{ failureThreshold: 3, cooldown: 30_000 }` |
+| `onHealthChange`      | `(event: HealthChangeEvent) => unknown`    | none                          |
 | `shouldFallback`      | `(error, context) => boolean`              | `isFallbackError`             |
 | `onFallback`          | `(event: FallbackEvent) => unknown`        | none                          |
 | `mvr`                 | `SuiClientTypes.MvrOptions`                | as in the SDK                 |

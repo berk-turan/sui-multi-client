@@ -1,9 +1,15 @@
 import { SimulationError, SuiClientError, TransactionError, type SuiClientTypes } from "@mysten/sui/client";
 import { SuiGraphQLClient, SuiGraphQLRequestError } from "@mysten/sui/graphql";
 import { RpcError, SuiGrpcClient } from "@mysten/sui/grpc";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { AllTransportsFailedError, MixedCursorError, SuiMultiClient, type SuiMultiClientOptions } from "./index.js";
+import {
+  AllTransportsFailedError,
+  AttemptTimeoutError,
+  MixedCursorError,
+  SuiMultiClient,
+  type SuiMultiClientOptions,
+} from "./index.js";
 
 const DIGEST = "7sYiWNdQyHaYrXbbNZ8ZaDWfZsr5zLgyqYTrDTfp37sT";
 const unavailable = () => new RpcError("connection refused", "UNAVAILABLE");
@@ -70,6 +76,17 @@ describe("construction", () => {
     expect(loose({ preference: "grpc_first" })).toThrow(/preference is "grpc_first"; expected one of/);
     expect(loose({ methods: { getTransactions: "grpc-only" } })).toThrow(/methods\.getTransactions is not a routed method/);
     expect(loose({ methods: { listEvents: "graphql" } })).toThrow(/methods\.listEvents is "graphql"/);
+  });
+
+  it("rejects timeouts and circuit breaker settings that would misbehave", () => {
+    const options = (extra: Partial<SuiMultiClientOptions>) => () =>
+      new SuiMultiClient({ network: "testnet", ...extra });
+    expect(options({ attemptTimeout: 0 })).toThrow(/attemptTimeout is 0/);
+    expect(options({ attemptTimeout: Infinity })).toThrow(/attemptTimeout is Infinity/);
+    expect(options({ circuitBreaker: { failureThreshold: 0 } })).toThrow(/failureThreshold is 0/);
+    expect(options({ circuitBreaker: { failureThreshold: 1.5 } })).toThrow(/failureThreshold is 1.5/);
+    expect(options({ circuitBreaker: { cooldown: -1 } })).toThrow(/cooldown is -1/);
+    expect(options({ attemptTimeout: false, circuitBreaker: false })).not.toThrow();
   });
 
   it("works with SDK extensions", async () => {
@@ -261,6 +278,207 @@ describe("fallback", () => {
   });
 });
 
+/** A transport call that never answers until its signal is aborted, like a hung endpoint. */
+const hang = (options?: { signal?: AbortSignal }) =>
+  new Promise<never>((_, reject) => {
+    options?.signal?.addEventListener("abort", () => reject(options.signal!.reason as Error));
+  });
+
+describe("attempt timeout", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("abandons a hung transport and falls back", async () => {
+    vi.useFakeTimers();
+    const { client, grpc, graphql, onFallback } = setup({ attemptTimeout: 5_000 });
+    const hung = vi.spyOn(grpc, "getReferenceGasPrice").mockImplementation(hang);
+    vi.spyOn(graphql, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+
+    const result = client.getReferenceGasPrice();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await expect(result).resolves.toEqual({ referenceGasPrice: "1000" });
+    const error = onFallback.mock.calls[0]![0].error as AttemptTimeoutError;
+    expect(error).toBeInstanceOf(AttemptTimeoutError);
+    expect(error).toMatchObject({ method: "getReferenceGasPrice", transport: "grpc", timeout: 5_000 });
+    // The abandoned request was aborted, not left running.
+    expect(hung.mock.calls[0]![0]!.signal!.aborted).toBe(true);
+  });
+
+  it("throws AllTransportsFailedError when every transport times out", async () => {
+    vi.useFakeTimers();
+    const { client, grpc, graphql } = setup({ attemptTimeout: 1_000 });
+    vi.spyOn(grpc, "getReferenceGasPrice").mockImplementation(hang);
+    vi.spyOn(graphql, "getReferenceGasPrice").mockImplementation(hang);
+
+    const result = client.getReferenceGasPrice().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    const error = await result;
+    expect(error).toBeInstanceOf(AllTransportsFailedError);
+    expect((error as AllTransportsFailedError).failures.map((f) => f.error)).toEqual([
+      expect.any(AttemptTimeoutError),
+      expect.any(AttemptTimeoutError),
+    ]);
+  });
+
+  it("clears its timer when the call answers in time", async () => {
+    vi.useFakeTimers();
+    const { client, grpc } = setup();
+    vi.spyOn(grpc, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+
+    await client.getReferenceGasPrice();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("still aborts the request when the caller's signal aborts", async () => {
+    const { client, grpc, graphql } = setup();
+    const hung = vi.spyOn(grpc, "getReferenceGasPrice").mockImplementation(hang);
+    const other = vi.spyOn(graphql, "getReferenceGasPrice");
+    const controller = new AbortController();
+
+    const result = client.getReferenceGasPrice({ signal: controller.signal });
+    controller.abort(new Error("caller gave up"));
+
+    await expect(result).rejects.toThrow("caller gave up");
+    expect(hung.mock.calls[0]![0]!.signal!.aborted).toBe(true);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("can be turned off, passing the caller's signal through", async () => {
+    const { client, grpc } = setup({ attemptTimeout: false });
+    const call = vi.spyOn(grpc, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+    const signal = new AbortController().signal;
+
+    await client.getReferenceGasPrice({ signal });
+    expect(call).toHaveBeenCalledWith({ signal });
+  });
+
+  it("never times out transaction resolution", async () => {
+    vi.useFakeTimers();
+    const { client, grpc, graphql } = setup({ attemptTimeout: 1_000 });
+    let finish!: () => void;
+    vi.spyOn(grpc, "resolveTransactionPlugin").mockReturnValue(
+      (_data, _options, next) => new Promise<void>((resolve) => (finish = () => void next().then(resolve))),
+    );
+    const other = vi.spyOn(graphql, "resolveTransactionPlugin");
+    const next = vi.fn(async () => {});
+
+    const result = client.resolveTransactionPlugin()({} as never, {} as never, next);
+    await vi.advanceTimersByTimeAsync(5_000);
+    finish();
+    await result;
+
+    expect(other).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+  });
+});
+
+describe("circuit breaker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Makes `times` calls; with unhealthySetup, gRPC fails each and GraphQL answers. */
+  async function callTimes(client: SuiMultiClient, times: number) {
+    for (let i = 0; i < times; i++) await client.getReferenceGasPrice();
+  }
+
+  function unhealthySetup(options: Partial<SuiMultiClientOptions> = {}) {
+    const onHealthChange = vi.fn();
+    const result = setup({ circuitBreaker: { failureThreshold: 3, cooldown: 10_000 }, onHealthChange, ...options });
+    const grpcCall = vi.spyOn(result.grpc, "getReferenceGasPrice").mockRejectedValue(unavailable());
+    const graphqlCall = vi
+      .spyOn(result.graphql, "getReferenceGasPrice")
+      .mockResolvedValue({ referenceGasPrice: "1000" });
+    return { ...result, onHealthChange, grpcCall, graphqlCall };
+  }
+
+  it("tries an unhealthy transport last", async () => {
+    vi.useFakeTimers();
+    const { client, onHealthChange, grpcCall, onFallback } = unhealthySetup();
+    await callTimes(client, 3);
+
+    expect(onHealthChange).toHaveBeenCalledExactlyOnceWith({
+      transport: "grpc",
+      healthy: false,
+      error: expect.any(RpcError),
+    });
+    expect(client.transportOrder("getReferenceGasPrice")).toEqual(["graphql", "grpc"]);
+    expect(client.health().grpc).toEqual({ healthy: false, consecutiveFailures: 3, retryAt: Date.now() + 10_000 });
+
+    grpcCall.mockClear();
+    onFallback.mockClear();
+    await client.getReferenceGasPrice();
+    expect(grpcCall).not.toHaveBeenCalled();
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it("tries it first again after the cooldown and marks it healthy when it answers", async () => {
+    vi.useFakeTimers();
+    const { client, onHealthChange, grpcCall } = unhealthySetup();
+    await callTimes(client, 3);
+
+    vi.advanceTimersByTime(10_000);
+    expect(client.transportOrder("getReferenceGasPrice")).toEqual(["grpc", "graphql"]);
+
+    grpcCall.mockResolvedValue({ referenceGasPrice: "999" });
+    await expect(client.getReferenceGasPrice()).resolves.toEqual({ referenceGasPrice: "999" });
+    expect(onHealthChange).toHaveBeenLastCalledWith({ transport: "grpc", healthy: true });
+    expect(client.health().grpc).toEqual({ healthy: true, consecutiveFailures: 0, retryAt: null });
+  });
+
+  it("restarts the cooldown when the retry fails", async () => {
+    vi.useFakeTimers();
+    const { client, onHealthChange } = unhealthySetup();
+    await callTimes(client, 3);
+
+    vi.advanceTimersByTime(10_000);
+    await client.getReferenceGasPrice();
+
+    expect(client.transportOrder("getReferenceGasPrice")).toEqual(["graphql", "grpc"]);
+    expect(client.health().grpc.retryAt).toBe(Date.now() + 10_000);
+    expect(onHealthChange).toHaveBeenCalledOnce();
+  });
+
+  it("does not count not-found answers or request errors", async () => {
+    const { client, grpc, graphql } = setup({ circuitBreaker: { failureThreshold: 1 } });
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(notFound());
+    vi.spyOn(graphql, "getTransaction").mockResolvedValue(tx("graphql"));
+    vi.spyOn(grpc, "getReferenceGasPrice").mockRejectedValue(new RpcError("bad", "INVALID_ARGUMENT"));
+
+    await client.getTransaction({ digest: DIGEST });
+    await client.getReferenceGasPrice().catch(() => {});
+
+    expect(client.health().grpc).toEqual({ healthy: true, consecutiveFailures: 0, retryAt: null });
+  });
+
+  it("leaves *-only preferences and pinned cursors alone", async () => {
+    vi.useFakeTimers();
+    const { client, grpc } = unhealthySetup({ methods: { getBalance: "grpc-only" } });
+    await callTimes(client, 3);
+    expect(client.transportOrder("getBalance")).toEqual(["grpc"]);
+
+    const pinned = vi.spyOn(grpc, "listOwnedObjects").mockResolvedValue({
+      objects: [],
+      hasNextPage: false,
+      cursor: null,
+    } as never);
+    await client.listOwnedObjects({ owner: "0x2", cursor: "grpc:abc" });
+    expect(pinned).toHaveBeenCalled();
+  });
+
+  it("can be turned off and still reports failures", async () => {
+    const { client, onHealthChange } = unhealthySetup({ circuitBreaker: false });
+    await callTimes(client, 5);
+
+    expect(client.transportOrder("getReferenceGasPrice")).toEqual(["grpc", "graphql"]);
+    expect(client.health().grpc).toEqual({ healthy: true, consecutiveFailures: 5, retryAt: null });
+    expect(onHealthChange).not.toHaveBeenCalled();
+  });
+});
+
 describe("not found", () => {
   it("asks the other transport, which may still have pruned history", async () => {
     const { client, grpc, graphql } = setup();
@@ -329,7 +547,7 @@ describe("cursors", () => {
 
     await expect(client.listOwnedObjects({ owner, cursor: "graphql:abc" })).rejects.toBeInstanceOf(RpcError);
     expect(preferred).not.toHaveBeenCalled();
-    expect(pinned).toHaveBeenCalledWith({ owner, cursor: "abc" });
+    expect(pinned).toHaveBeenCalledWith(expect.objectContaining({ owner, cursor: "abc" }));
   });
 
   it("prefixes ledger cursors and pins after/before", async () => {
@@ -345,7 +563,7 @@ describe("cursors", () => {
 
     const result = await client.listEvents({ filter: {} as never, after: "grpc:x" });
     expect(result).toMatchObject({ startCursor: "grpc:s", endCursor: "grpc:e" });
-    expect(grpc.listEvents).toHaveBeenCalledWith({ filter: {}, after: "x" });
+    expect(grpc.listEvents).toHaveBeenCalledWith(expect.objectContaining({ filter: {}, after: "x" }));
     expect(other).not.toHaveBeenCalled();
   });
 
@@ -361,7 +579,7 @@ describe("cursors", () => {
     vi.spyOn(grpc, "listOwnedObjects").mockResolvedValue(page(null));
 
     await client.listOwnedObjects({ owner, cursor: "raw" });
-    expect(grpc.listOwnedObjects).toHaveBeenCalledWith({ owner, cursor: "raw" });
+    expect(grpc.listOwnedObjects).toHaveBeenCalledWith(expect.objectContaining({ owner, cursor: "raw" }));
   });
 });
 

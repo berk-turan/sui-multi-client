@@ -39,12 +39,15 @@ src/
 ├── client.ts     SuiMultiClient: builds both inner clients, delegates to the core client
 ├── core.ts       MultiCoreClient: routing, fallback and cursor pinning for every Core API method
 ├── cursors.ts    Transport prefixes on page cursors
-├── errors.ts     isFallbackError, AllTransportsFailedError, MixedCursorError
+├── errors.ts     isFallbackError, AllTransportsFailedError, AttemptTimeoutError, MixedCursorError
+├── health.ts     HealthTracker: the circuit breaker's per-transport failure counts
+├── listener.ts   Calls event listeners without letting them break a call
 ├── endpoints.ts  Default endpoints per network
 ├── types.ts      Public option and event types
 └── client.test.ts
 test/
-└── testnet.integration.test.ts
+├── testnet.integration.test.ts
+└── execute.integration.test.ts
 ```
 
 ## Pull requests

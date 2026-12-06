@@ -92,8 +92,7 @@ npm audit fix
 
 We regularly audit our dependencies:
 
-- `@mysten/sui`: Official Sui SDK (maintained by Mysten Labs)
-- `@mysten/graphql-transport`: Official GraphQL transport (maintained by Mysten Labs)
+- `@mysten/sui` (peer dependency): the official Sui SDK, maintained by Mysten Labs. This package has no runtime dependencies of its own.
 
 To check for known vulnerabilities:
 

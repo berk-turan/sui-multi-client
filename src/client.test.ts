@@ -1,0 +1,346 @@
+import { SimulationError, SuiClientError, TransactionError, type SuiClientTypes } from "@mysten/sui/client";
+import { SuiGraphQLClient, SuiGraphQLRequestError } from "@mysten/sui/graphql";
+import { RpcError, SuiGrpcClient } from "@mysten/sui/grpc";
+import { describe, expect, it, vi } from "vitest";
+
+import { AllTransportsFailedError, MixedCursorError, SuiMultiClient, type SuiMultiClientOptions } from "./index.js";
+
+const DIGEST = "7sYiWNdQyHaYrXbbNZ8ZaDWfZsr5zLgyqYTrDTfp37sT";
+const unavailable = () => new RpcError("connection refused", "UNAVAILABLE");
+const notFound = () => new TransactionError("notFound", DIGEST);
+const tx = (from: string) => ({ $kind: "Transaction", Transaction: { digest: DIGEST, from } }) as never;
+
+function setup(options: Partial<SuiMultiClientOptions> = {}) {
+  const onFallback = vi.fn();
+  const client = new SuiMultiClient({ network: "testnet", onFallback, ...options });
+  return { client, grpc: client.grpc.core, graphql: client.graphql.core, onFallback };
+}
+
+describe("construction", () => {
+  it("uses the default endpoints of known networks", () => {
+    const { client } = setup();
+    expect(client.network).toBe("testnet");
+    expect(client.core.network).toBe("testnet");
+    expect(client.core.base).toBe(client);
+  });
+
+  it("requires endpoints for unknown networks", () => {
+    expect(() => new SuiMultiClient({ network: "custom" })).toThrow(/grpc\.baseUrl/);
+    expect(() => new SuiMultiClient({ network: "custom", grpc: { baseUrl: "http://localhost:9000" } })).toThrow(
+      /graphql\.url/,
+    );
+  });
+
+  it("accepts ready clients and rejects ones for another network", () => {
+    const grpc = new SuiGrpcClient({ network: "testnet", baseUrl: "http://localhost:9000" });
+    const graphql = new SuiGraphQLClient({ network: "testnet", url: "http://localhost:9125/graphql" });
+    expect(new SuiMultiClient({ network: "testnet", grpc, graphql }).grpc).toBe(grpc);
+
+    const mainnet = new SuiGraphQLClient({ network: "mainnet", url: "http://localhost:9125/graphql" });
+    expect(() => new SuiMultiClient({ network: "testnet", graphql: mainnet })).toThrow(/is for "mainnet"/);
+  });
+
+  it("orders transports by method preference", () => {
+    const { client } = setup({ preference: "graphql-first", methods: { listEvents: "grpc-only" } });
+    expect(client.transportOrder("getTransaction")).toEqual(["graphql", "grpc"]);
+    expect(client.transportOrder("listEvents")).toEqual(["grpc"]);
+  });
+});
+
+describe("fallback", () => {
+  it("uses the preferred transport when it succeeds", async () => {
+    const { client, grpc, graphql, onFallback } = setup();
+    vi.spyOn(grpc, "getTransaction").mockResolvedValue(tx("grpc"));
+    const other = vi.spyOn(graphql, "getTransaction");
+
+    await expect(client.getTransaction({ digest: DIGEST })).resolves.toMatchObject({ Transaction: { from: "grpc" } });
+    expect(other).not.toHaveBeenCalled();
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it("falls back on a transport error and reports it", async () => {
+    const { client, grpc, graphql, onFallback } = setup();
+    const error = unavailable();
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(error);
+    vi.spyOn(graphql, "getTransaction").mockResolvedValue(tx("graphql"));
+
+    await expect(client.getTransaction({ digest: DIGEST })).resolves.toMatchObject({
+      Transaction: { from: "graphql" },
+    });
+    expect(onFallback).toHaveBeenCalledWith({ method: "getTransaction", from: "grpc", to: "graphql", error });
+  });
+
+  it("falls back on retryable GraphQL errors", async () => {
+    const { client, grpc, graphql } = setup({ preference: "graphql-first" });
+    vi.spyOn(graphql, "getReferenceGasPrice").mockRejectedValue(
+      new SuiGraphQLRequestError("429", { reason: "RateLimited" }),
+    );
+    vi.spyOn(grpc, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+
+    await expect(client.getReferenceGasPrice()).resolves.toEqual({ referenceGasPrice: "1000" });
+  });
+
+  it("falls back on fetch failures", async () => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "getReferenceGasPrice").mockRejectedValue(new TypeError("fetch failed"));
+    vi.spyOn(graphql, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+
+    await expect(client.getReferenceGasPrice()).resolves.toEqual({ referenceGasPrice: "1000" });
+  });
+
+  it("rethrows errors about the request without falling back", async () => {
+    const { client, grpc, graphql, onFallback } = setup();
+    const error = new RpcError("bad digest", "INVALID_ARGUMENT");
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(error);
+    const other = vi.spyOn(graphql, "getTransaction");
+
+    await expect(client.getTransaction({ digest: DIGEST })).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+    expect(onFallback).not.toHaveBeenCalled();
+  });
+
+  it("rethrows non-retryable GraphQL errors", async () => {
+    const { client, grpc, graphql } = setup({ preference: "graphql-first" });
+    const error = new SuiGraphQLRequestError("validation failed");
+    vi.spyOn(graphql, "getReferenceGasPrice").mockRejectedValue(error);
+    const other = vi.spyOn(grpc, "getReferenceGasPrice");
+
+    await expect(client.getReferenceGasPrice()).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("falls back on transport failures the SDK wraps in its own errors", async () => {
+    const { client, grpc, graphql } = setup();
+    const wrapped = new SimulationError("fetch failed", { cause: unavailable() });
+    vi.spyOn(grpc, "simulateTransaction").mockRejectedValue(wrapped);
+    vi.spyOn(graphql, "simulateTransaction").mockResolvedValue({ ok: true } as never);
+
+    await expect(client.simulateTransaction({ transaction: new Uint8Array() })).resolves.toEqual({ ok: true });
+  });
+
+  it.each([
+    ["a wrapped request error", new SimulationError("bad", { cause: new RpcError("bad", "INVALID_ARGUMENT") })],
+    ["a simulation failure", new SimulationError("Transaction resolution failed: MoveAbort")],
+  ])("does not fall back on %s", async (_name, error) => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "simulateTransaction").mockRejectedValue(error);
+    const other = vi.spyOn(graphql, "simulateTransaction");
+
+    await expect(client.simulateTransaction({ transaction: new Uint8Array() })).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("throws AllTransportsFailedError when every transport fails", async () => {
+    const { client, grpc, graphql } = setup();
+    const first = unavailable();
+    const second = new SuiGraphQLRequestError("503", { reason: "Unavailable" });
+    vi.spyOn(grpc, "getReferenceGasPrice").mockRejectedValue(first);
+    vi.spyOn(graphql, "getReferenceGasPrice").mockRejectedValue(second);
+
+    const error = await client.getReferenceGasPrice().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AllTransportsFailedError);
+    expect(error).toBeInstanceOf(SuiClientError);
+    expect(error).toMatchObject({
+      method: "getReferenceGasPrice",
+      failures: [
+        { transport: "grpc", error: first },
+        { transport: "graphql", error: second },
+      ],
+      cause: second,
+    });
+  });
+
+  it("keeps the transport's own error in *-only mode", async () => {
+    const { client, grpc, graphql } = setup({ preference: "grpc-only" });
+    const error = unavailable();
+    vi.spyOn(grpc, "getReferenceGasPrice").mockRejectedValue(error);
+    const other = vi.spyOn(graphql, "getReferenceGasPrice");
+
+    await expect(client.getReferenceGasPrice()).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back once the signal is aborted", async () => {
+    const { client, grpc, graphql } = setup();
+    const controller = new AbortController();
+    controller.abort();
+    const error = new RpcError("cancelled", "CANCELLED");
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(error);
+    const other = vi.spyOn(graphql, "getTransaction");
+
+    await expect(client.getTransaction({ digest: DIGEST, signal: controller.signal })).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("uses a custom shouldFallback", async () => {
+    const shouldFallback = vi.fn(() => true);
+    const { client, grpc, graphql } = setup({ shouldFallback });
+    vi.spyOn(grpc, "getReferenceGasPrice").mockRejectedValue(new Error("anything"));
+    vi.spyOn(graphql, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+
+    await expect(client.getReferenceGasPrice()).resolves.toEqual({ referenceGasPrice: "1000" });
+    expect(shouldFallback).toHaveBeenCalledWith(expect.any(Error), {
+      method: "getReferenceGasPrice",
+      transport: "grpc",
+      fallbackOnNotFound: true,
+    });
+  });
+
+  it("ignores a throwing onFallback", async () => {
+    const { client, grpc, graphql } = setup({
+      onFallback: () => {
+        throw new Error("listener");
+      },
+    });
+    vi.spyOn(grpc, "getReferenceGasPrice").mockRejectedValue(unavailable());
+    vi.spyOn(graphql, "getReferenceGasPrice").mockResolvedValue({ referenceGasPrice: "1000" });
+
+    await expect(client.getReferenceGasPrice()).resolves.toEqual({ referenceGasPrice: "1000" });
+  });
+});
+
+describe("not found", () => {
+  it("asks the other transport, which may still have pruned history", async () => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(notFound());
+    vi.spyOn(graphql, "getTransaction").mockResolvedValue(tx("graphql"));
+
+    await expect(client.getTransaction({ digest: DIGEST })).resolves.toMatchObject({
+      Transaction: { from: "graphql" },
+    });
+  });
+
+  it("keeps the SDK's TransactionError when no transport has it", async () => {
+    const { client, grpc, graphql } = setup();
+    const last = notFound();
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(notFound());
+    vi.spyOn(graphql, "getTransaction").mockRejectedValue(last);
+
+    await expect(client.getTransaction({ digest: DIGEST })).rejects.toBe(last);
+  });
+
+  it("can be turned off", async () => {
+    const { client, grpc, graphql } = setup({ fallbackOnNotFound: false });
+    const error = notFound();
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(error);
+    const other = vi.spyOn(graphql, "getTransaction");
+
+    await expect(client.getTransaction({ digest: DIGEST })).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("lets waitForTransaction poll through both transports", async () => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "getTransaction").mockRejectedValue(notFound());
+    vi.spyOn(graphql, "getTransaction").mockRejectedValueOnce(notFound()).mockResolvedValue(tx("graphql"));
+
+    await expect(client.waitForTransaction({ digest: DIGEST, pollSchedule: [0, 10] })).resolves.toMatchObject({
+      Transaction: { from: "graphql" },
+    });
+  });
+});
+
+describe("cursors", () => {
+  const page = (cursor: string | null) =>
+    ({ objects: [], hasNextPage: cursor !== null, cursor }) as SuiClientTypes.ListOwnedObjectsResponse;
+  const owner = "0x2";
+
+  it("prefixes cursors with the transport that answered", async () => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "listOwnedObjects").mockRejectedValue(unavailable());
+    vi.spyOn(graphql, "listOwnedObjects").mockResolvedValue(page("abc"));
+
+    await expect(client.listOwnedObjects({ owner })).resolves.toMatchObject({ cursor: "graphql:abc" });
+  });
+
+  it("keeps a null cursor null", async () => {
+    const { client, grpc } = setup();
+    vi.spyOn(grpc, "listOwnedObjects").mockResolvedValue(page(null));
+
+    await expect(client.listOwnedObjects({ owner })).resolves.toMatchObject({ cursor: null });
+  });
+
+  it("sends the next page to the cursor's transport only, unprefixed", async () => {
+    const { client, grpc, graphql } = setup();
+    const preferred = vi.spyOn(grpc, "listOwnedObjects");
+    const pinned = vi.spyOn(graphql, "listOwnedObjects").mockRejectedValue(unavailable());
+
+    await expect(client.listOwnedObjects({ owner, cursor: "graphql:abc" })).rejects.toBeInstanceOf(RpcError);
+    expect(preferred).not.toHaveBeenCalled();
+    expect(pinned).toHaveBeenCalledWith({ owner, cursor: "abc" });
+  });
+
+  it("prefixes ledger cursors and pins after/before", async () => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "listEvents").mockResolvedValue({
+      events: [],
+      hasNextPage: true,
+      hasPreviousPage: false,
+      startCursor: "s",
+      endCursor: "e",
+    } as never);
+    const other = vi.spyOn(graphql, "listEvents");
+
+    const result = await client.listEvents({ filter: {} as never, after: "grpc:x" });
+    expect(result).toMatchObject({ startCursor: "grpc:s", endCursor: "grpc:e" });
+    expect(grpc.listEvents).toHaveBeenCalledWith({ filter: {}, after: "x" });
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("rejects cursors from two transports in one request", async () => {
+    const { client } = setup();
+    await expect(
+      client.listTransactions({ filter: {} as never, after: "grpc:a", before: "graphql:b" }),
+    ).rejects.toBeInstanceOf(MixedCursorError);
+  });
+
+  it("passes unprefixed cursors through to the preferred order", async () => {
+    const { client, grpc } = setup();
+    vi.spyOn(grpc, "listOwnedObjects").mockResolvedValue(page(null));
+
+    await client.listOwnedObjects({ owner, cursor: "raw" });
+    expect(grpc.listOwnedObjects).toHaveBeenCalledWith({ owner, cursor: "raw" });
+  });
+});
+
+describe("transaction resolution", () => {
+  type Plugin = ReturnType<SuiMultiClient["resolveTransactionPlugin"]>;
+  const run = (plugin: Plugin, next: () => Promise<void>) => plugin({} as never, {} as never, next);
+
+  it("falls back when the resolver fails before handing over", async () => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "resolveTransactionPlugin").mockReturnValue(async () => {
+      throw unavailable();
+    });
+    vi.spyOn(graphql, "resolveTransactionPlugin").mockReturnValue(async (_data, _options, next) => next());
+    const next = vi.fn(async () => {});
+
+    await run(client.resolveTransactionPlugin(), next);
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("does not resolve again when a later plugin fails", async () => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "resolveTransactionPlugin").mockReturnValue(async (_data, _options, next) => next());
+    const other = vi.spyOn(graphql, "resolveTransactionPlugin");
+    const error = unavailable();
+
+    await expect(
+      run(client.resolveTransactionPlugin(), async () => {
+        throw error;
+      }),
+    ).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+  });
+});
+
+describe("streams", () => {
+  it("run on the first transport of the streams preference", () => {
+    const { client } = setup({ methods: { streams: "graphql-first" } });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const adapter = vi.spyOn(client.graphql.core as any, "createLedgerStreamAdapter").mockReturnValue({});
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (client.core as any).createLedgerStreamAdapter({ family: "events", options: {} });
+    expect(adapter).toHaveBeenCalledWith({ family: "events", options: {} });
+  });
+});

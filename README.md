@@ -120,6 +120,8 @@ The default policy, exported as `isFallbackError`, falls back when the failure i
 | `fetch` failures before any response                                                               | Any error once the call's `signal` is aborted          |
 | `TransactionError` with reason `notFound`, while `fallbackOnNotFound` is on                        |                                                        |
 
+SDK errors that wrap a transport failure, such as the `SimulationError` the gRPC transaction
+resolver throws when the fullnode cannot be reached, are judged by the error in their `cause`.
 When the error is not eligible, it is rethrown as it is. When every allowed transport fails with
 an eligible error, the client throws `AllTransportsFailedError`, whose `failures` lists each
 attempt and whose `cause` is the last error. Two exceptions keep the SDK's own error: `*-only`

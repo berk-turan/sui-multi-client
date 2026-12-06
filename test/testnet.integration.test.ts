@@ -92,14 +92,23 @@ describe("testnet", () => {
   });
 
   it.each([
-    ["gRPC", {}],
-    ["GraphQL after a gRPC failure", { grpc: DEAD_GRPC }],
-  ] as const)("builds a transaction over %s", async (_name, endpoints) => {
-    const client = new SuiMultiClient({ network: "testnet", ...endpoints });
+    ["gRPC", {}, 0],
+    ["GraphQL after a gRPC failure", { grpc: DEAD_GRPC }, 1],
+  ] as const)("builds a transaction over %s", async (_name, endpoints, expectedFallbacks) => {
+    const onFallback = vi.fn();
+    const client = new SuiMultiClient({ network: "testnet", ...endpoints, onFallback });
     const tx = new Transaction();
-    tx.moveCall({ target: "0x2::clock::timestamp_ms", arguments: [tx.object.clock()] });
+    // An unresolved object ID, so the build has to resolve it over the network. (`tx.object.clock()`
+    // carries a ready reference and resolves without any request.)
+    tx.moveCall({ target: "0x2::clock::timestamp_ms", arguments: [tx.object("0x6")] });
 
     const bytes = await tx.build({ client, onlyTransactionKind: true });
     expect(bytes.length).toBeGreaterThan(0);
+    expect(onFallback).toHaveBeenCalledTimes(expectedFallbacks);
+    if (expectedFallbacks) {
+      expect(onFallback).toHaveBeenCalledWith(
+        expect.objectContaining({ method: "resolveTransactionPlugin", from: "grpc", to: "graphql" }),
+      );
+    }
   });
 });

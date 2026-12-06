@@ -39,7 +39,13 @@ export interface FallbackContext {
  */
 export function isFallbackError(error: unknown, context: FallbackContext): boolean {
   if (isNotFound(error)) return context.fallbackOnNotFound;
+  return isTransportFailure(error, 0);
+}
 
+/** How many `cause` links to follow; SDK wrappers nest one or two deep. */
+const MAX_CAUSE_DEPTH = 4;
+
+function isTransportFailure(error: unknown, depth: number): boolean {
   if (!(error instanceof Error)) return false;
 
   // SuiGraphQLRequestError sets `reason` when repeating the request may succeed.
@@ -54,7 +60,12 @@ export function isFallbackError(error: unknown, context: FallbackContext): boole
   if (error.name === "RpcError" && typeof code === "string") return FALLBACK_GRPC_CODES.has(code);
 
   // A fetch that failed before any response, as thrown by undici and browsers.
-  return error.name === "TypeError" && /fetch/i.test(error.message);
+  if (error.name === "TypeError" && /fetch/i.test(error.message)) return true;
+
+  // The SDK wraps some transport failures in its own errors: the gRPC transaction resolver throws
+  // a SimulationError whose `cause` is the RpcError. Judge those by what they wrap. A real
+  // simulation failure carries no cause, and a wrapped request error is still not eligible.
+  return error instanceof SuiClientError && depth < MAX_CAUSE_DEPTH && isTransportFailure(error.cause, depth + 1);
 }
 
 /** Whether `error` is the SDK's "transaction not found" answer. */

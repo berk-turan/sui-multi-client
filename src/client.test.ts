@@ -1,4 +1,4 @@
-import { SuiClientError, TransactionError, type SuiClientTypes } from "@mysten/sui/client";
+import { SimulationError, SuiClientError, TransactionError, type SuiClientTypes } from "@mysten/sui/client";
 import { SuiGraphQLClient, SuiGraphQLRequestError } from "@mysten/sui/graphql";
 import { RpcError, SuiGrpcClient } from "@mysten/sui/grpc";
 import { describe, expect, it, vi } from "vitest";
@@ -106,6 +106,27 @@ describe("fallback", () => {
     const other = vi.spyOn(grpc, "getReferenceGasPrice");
 
     await expect(client.getReferenceGasPrice()).rejects.toBe(error);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("falls back on transport failures the SDK wraps in its own errors", async () => {
+    const { client, grpc, graphql } = setup();
+    const wrapped = new SimulationError("fetch failed", { cause: unavailable() });
+    vi.spyOn(grpc, "simulateTransaction").mockRejectedValue(wrapped);
+    vi.spyOn(graphql, "simulateTransaction").mockResolvedValue({ ok: true } as never);
+
+    await expect(client.simulateTransaction({ transaction: new Uint8Array() })).resolves.toEqual({ ok: true });
+  });
+
+  it.each([
+    ["a wrapped request error", new SimulationError("bad", { cause: new RpcError("bad", "INVALID_ARGUMENT") })],
+    ["a simulation failure", new SimulationError("Transaction resolution failed: MoveAbort")],
+  ])("does not fall back on %s", async (_name, error) => {
+    const { client, grpc, graphql } = setup();
+    vi.spyOn(grpc, "simulateTransaction").mockRejectedValue(error);
+    const other = vi.spyOn(graphql, "simulateTransaction");
+
+    await expect(client.simulateTransaction({ transaction: new Uint8Array() })).rejects.toBe(error);
     expect(other).not.toHaveBeenCalled();
   });
 
